@@ -50,12 +50,97 @@ object MediaStreamDetector {
         "&oad="
     )
 
+    private val PREVIEW_URL_HINTS = listOf(
+        "_preview",
+        "-preview",
+        "/preview/",
+        "/previews/",
+        "preview.mp4",
+        "preview.webm",
+        "mediabook",
+        "storyboard",
+        "/thumbs/",
+        "thumb_video",
+        "video_preview",
+        "hover_preview",
+        "teaser_thumb",
+        "preview_clip"
+    )
+
+    private val RESOLUTION_TOKEN_REGEX = Regex(
+        "(?:^|[^0-9a-z])(3840x2160|2560x1440|1920x1080|1280x720|854x480|640x360|2160p?|1440p?|1080p?|720p?|540p?|480p?|360p?|240p?|4k|uhd|2k|qhd|fhd|fullhd)(?:$|[^0-9a-z])"
+    )
+
     fun isLikelyAdUrl(url: String): Boolean {
         val lower = url.lowercase(Locale.US)
         for (i in AD_HOST_OR_PATH_HINTS.indices) {
             if (lower.contains(AD_HOST_OR_PATH_HINTS[i])) return true
         }
         return false
+    }
+
+    fun isLikelyPreviewUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.US)
+        for (i in PREVIEW_URL_HINTS.indices) {
+            if (lower.contains(PREVIEW_URL_HINTS[i])) return true
+        }
+        return false
+    }
+
+    fun inferQualityHeight(url: String, labelHint: String? = null): Int {
+        if (!labelHint.isNullOrBlank()) {
+            val fromLabel = matchResolutionHeight(labelHint.lowercase(Locale.US))
+            if (fromLabel > 0) return fromLabel
+        }
+        return matchResolutionHeight(url.lowercase(Locale.US))
+    }
+
+    private fun matchResolutionHeight(lowerText: String): Int {
+        var best = 0
+        for (m in RESOLUTION_TOKEN_REGEX.findAll(lowerText)) {
+            val tok = m.groupValues[1]
+            val h = when (tok) {
+                "3840x2160", "2160p", "2160", "4k", "uhd" -> 2160
+                "2560x1440", "1440p", "1440", "2k", "qhd" -> 1440
+                "1920x1080", "1080p", "1080", "fhd", "fullhd" -> 1080
+                "1280x720", "720p", "720" -> 720
+                "540p", "540" -> 540
+                "854x480", "480p", "480" -> 480
+                "640x360", "360p", "360" -> 360
+                "240p", "240" -> 240
+                else -> 0
+            }
+            if (h > best) best = h
+        }
+        return best
+    }
+
+    fun formatQualityLabel(
+        height: Int,
+        fallbackLabel: String? = null,
+        bitrate: Int = 0
+    ): String = when {
+        height >= 2160 -> "4K (${height}p)"
+        height >= 1440 -> "2K (${height}p)"
+        height >= 1080 -> "${height}p HD"
+        height >= 720 -> "${height}p HD"
+        height > 0 -> "${height}p"
+        !fallbackLabel.isNullOrBlank() -> fallbackLabel.trim()
+        bitrate > 0 -> "${bitrate / 1000} kbps"
+        else -> "Video"
+    }
+
+    fun isLikelyMasterPlaylist(url: String, format: StreamFormat): Boolean {
+        if (format != StreamFormat.HLS && format != StreamFormat.DASH) return false
+        val pathOnly = url.lowercase(Locale.US).substringBefore('?').substringBefore('#')
+        val hasSingleRes = inferQualityHeight(pathOnly) > 0 || pathOnly.contains("chunklist")
+        if (pathOnly.contains("master") || pathOnly.contains("playlist") || pathOnly.contains("manifest")) {
+            return !hasSingleRes
+        }
+        if (hasSingleRes || pathOnly.contains("index-v") || pathOnly.contains("media_") || pathOnly.contains("seglist")) {
+            return false
+        }
+        return true
     }
 
     fun detectFromUrl(
@@ -70,7 +155,7 @@ object MediaStreamDetector {
             return null
         }
 
-        if (isLikelyAdUrl(url)) return null
+        if (isLikelyAdUrl(url) || isLikelyPreviewUrl(url)) return null
 
         val lower = url.lowercase(Locale.US)
         val pathPart = lower.substringBefore('?').substringBefore('#')
@@ -115,13 +200,24 @@ object MediaStreamDetector {
             ?: lastSegment.substringBeforeLast('.').takeIf { it.isNotBlank() }
             ?: "Web ${if (kind == MediaKind.VIDEO) "Video" else "Audio"}"
 
+        val inferredHeight = if (kind == MediaKind.VIDEO) inferQualityHeight(url) else 0
+        val master = isLikelyMasterPlaylist(url, format)
+        val qLabel = when {
+            inferredHeight > 0 -> formatQualityLabel(inferredHeight)
+            master -> "Auto (${format.label})"
+            else -> null
+        }
+
         return DetectedMedia(
             url = url,
             title = cleanTitle.take(80),
             kind = kind,
             format = format,
             pageUrl = pageUrl,
-            userAgent = userAgent
+            userAgent = userAgent,
+            qualityHeight = inferredHeight,
+            qualityLabel = qLabel,
+            isMasterPlaylist = master
         )
     }
 
@@ -155,10 +251,17 @@ class PageMediaRegistry(private val maxItems: Int = 16) {
         synchronized(lock) {
             val existing = items[media.url]
             val merged = if (existing != null) {
+                val mergedVariants = LinkedHashMap<String, QualityVariant>()
+                for (v in existing.variants) mergedVariants[v.url] = v
+                for (v in media.variants) mergedVariants[v.url] = v
                 existing.copy(
                     title = if (media.title.isNotBlank()) media.title else existing.title,
                     subtitles = if (media.subtitles.isNotEmpty()) media.subtitles else existing.subtitles,
                     startPositionMs = if (media.startPositionMs > 0L) media.startPositionMs else existing.startPositionMs,
+                    qualityHeight = maxOf(existing.qualityHeight, media.qualityHeight),
+                    qualityLabel = media.qualityLabel ?: existing.qualityLabel,
+                    isMasterPlaylist = existing.isMasterPlaylist || media.isMasterPlaylist,
+                    variants = mergedVariants.values.toList(),
                     detectedAtMs = media.detectedAtMs
                 )
             } else {
@@ -184,9 +287,44 @@ class PageMediaRegistry(private val maxItems: Int = 16) {
         snapshotLocked().firstOrNull()
     }
 
+    fun collectVideoVariants(extra: List<QualityVariant> = emptyList()): List<QualityVariant> =
+        synchronized(lock) {
+            val map = LinkedHashMap<String, QualityVariant>()
+            for (v in extra) {
+                map[v.url] = v
+            }
+            for (item in items.values) {
+                if (item.kind != MediaKind.VIDEO) continue
+                val existing = map[item.url]
+                if (existing == null || item.qualityHeight > existing.height) {
+                    val label = item.qualityLabel
+                        ?: if (item.isMasterPlaylist) "Auto (${item.format.label})" else MediaStreamDetector.formatQualityLabel(item.qualityHeight, item.format.label)
+                    map[item.url] = QualityVariant(
+                        url = item.url,
+                        label = label,
+                        height = item.qualityHeight,
+                        format = item.format,
+                        isMaster = item.isMasterPlaylist
+                    )
+                }
+                for (v in item.variants) {
+                    if (!map.containsKey(v.url)) {
+                        map[v.url] = v
+                    }
+                }
+            }
+            map.values.sortedWith(
+                compareByDescending<QualityVariant> { it.isMaster }
+                    .thenByDescending { it.height }
+                    .thenByDescending { it.format.priority }
+            )
+        }
+
     private fun snapshotLocked(): List<DetectedMedia> =
         items.values.sortedWith(
-            compareByDescending<DetectedMedia> { it.format.priority }
+            compareByDescending<DetectedMedia> { it.isMasterPlaylist }
+                .thenByDescending { it.format.priority }
+                .thenByDescending { it.qualityHeight }
                 .thenByDescending { it.detectedAtMs }
         )
 }

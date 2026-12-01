@@ -20,6 +20,14 @@ data class SubtitleTrackHint(
     val language: String?
 )
 
+data class QualityVariant(
+    val url: String,
+    val label: String,
+    val height: Int = 0,
+    val format: StreamFormat = StreamFormat.VIDEO,
+    val isMaster: Boolean = false
+)
+
 data class DetectedMedia(
     val url: String,
     val title: String,
@@ -29,6 +37,11 @@ data class DetectedMedia(
     val userAgent: String? = null,
     val subtitles: List<SubtitleTrackHint> = emptyList(),
     val startPositionMs: Long = 0L,
+    val qualityHeight: Int = 0,
+    val qualityLabel: String? = null,
+    val isMasterPlaylist: Boolean = false,
+    val variants: List<QualityVariant> = emptyList(),
+    val fallbackUrl: String? = null,
     val detectedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -43,7 +56,10 @@ data class VideoQualityOption(
     val groupIndex: Int,
     val trackIndex: Int,
     val height: Int,
-    val bitrate: Int
+    val bitrate: Int,
+    val variantUrl: String? = null,
+    val variantFormat: StreamFormat? = null,
+    val isMaster: Boolean = false
 )
 
 data class TrackOption(

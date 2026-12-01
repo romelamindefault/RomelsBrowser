@@ -100,4 +100,45 @@ class MediaStreamDetectorTest {
             assertNull("Expected null for ad stream $url", MediaStreamDetector.detectFromUrl(url, null, null, null))
         }
     }
+
+    @Test
+    fun detectFromUrl_ignoresPreviewClipsAndInfersResolutionsAndMasterPlaylists() {
+        val previewUrls = listOf(
+            "https://cdn.example.com/videos/123_preview.mp4",
+            "https://cdn.example.com/previews/clip.webm",
+            "https://cdn.example.com/mediabook/456.mp4",
+            "https://cdn.example.com/thumbs/hover_clip.mp4"
+        )
+        for (url in previewUrls) {
+            assertTrue("Expected preview detection for $url", MediaStreamDetector.isLikelyPreviewUrl(url))
+            assertNull("Expected null for preview $url", MediaStreamDetector.detectFromUrl(url, null, null, null))
+        }
+
+        assertEquals(2160, MediaStreamDetector.inferQualityHeight("https://cdn.example.com/video_2160p.mp4"))
+        assertEquals("4K (2160p)", MediaStreamDetector.formatQualityLabel(2160))
+        assertEquals(2160, MediaStreamDetector.inferQualityHeight("https://cdn.example.com/stream_4k.m3u8"))
+        assertEquals(1080, MediaStreamDetector.inferQualityHeight("https://cdn.example.com/movie_1080p.mp4"))
+        assertEquals("1080p HD", MediaStreamDetector.formatQualityLabel(1080))
+        assertEquals(720, MediaStreamDetector.inferQualityHeight("https://cdn.example.com/clip_720p.mp4"))
+        assertEquals("720p HD", MediaStreamDetector.formatQualityLabel(720))
+        assertEquals(0, MediaStreamDetector.inferQualityHeight("https://cdn.example.com/video/72012345.mp4"))
+
+        val registry = PageMediaRegistry()
+        val hd720 = MediaStreamDetector.detectFromUrl("https://cdn.example.com/video_720p.mp4", null, "Vid", null)!!
+        val uhd4k = MediaStreamDetector.detectFromUrl("https://cdn.example.com/video_2160p.mp4", null, "Vid", null)!!
+        val childHls720 = MediaStreamDetector.detectFromUrl("https://cdn.example.com/hls/720p/index.m3u8", null, "Vid", null)!!
+        val masterHls = MediaStreamDetector.detectFromUrl("https://cdn.example.com/hls/master.m3u8", null, "Vid", null)!!
+
+        registry.record(hd720)
+        registry.record(uhd4k)
+        registry.record(childHls720)
+        registry.record(masterHls)
+
+        assertEquals(masterHls.url, registry.bestVideoStream()?.url)
+        val collected = registry.collectVideoVariants()
+        assertEquals(4, collected.size)
+        assertTrue(collected.first().isMaster)
+        assertEquals(2160, collected[1].height)
+        assertEquals(720, collected.last().height)
+    }
 }

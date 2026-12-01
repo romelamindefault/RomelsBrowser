@@ -7,6 +7,8 @@ import com.obsidian.tvbrowser.media.DetectedMedia
 import com.obsidian.tvbrowser.media.MediaKind
 import com.obsidian.tvbrowser.media.MediaStreamDetector
 import com.obsidian.tvbrowser.media.PageMediaRegistry
+import com.obsidian.tvbrowser.media.QualityVariant
+import com.obsidian.tvbrowser.media.StreamFormat
 import com.obsidian.tvbrowser.media.SubtitleTrackHint
 import org.json.JSONArray
 
@@ -42,20 +44,29 @@ class MediaJsBridge(
         kind: String,
         title: String,
         currentTimeSec: Double,
-        tracksJson: String
+        tracksJson: String,
+        variantsJson: String = "[]"
     ): Boolean {
         val mediaKind = if (kind.equals("audio", ignoreCase = true)) MediaKind.AUDIO else MediaKind.VIDEO
         val subtitles = parseSubtitles(tracksJson)
+        val parsedVariants = if (mediaKind == MediaKind.VIDEO) {
+            parseVariants(variantsJson, getPageUrl(), title)
+        } else {
+            emptyList()
+        }
         val startMs = if (currentTimeSec > 1.0 && currentTimeSec.isFinite()) {
             (currentTimeSec * 1000.0).toLong()
         } else {
             0L
         }
 
-        val resolved: DetectedMedia? = when {
+        var resolved: DetectedMedia? = when {
             src.startsWith("http://", ignoreCase = true) ||
                 src.startsWith("https://", ignoreCase = true) -> {
-                if (MediaStreamDetector.isLikelyAdUrl(src) || isBlockedByAdblock(src)) {
+                if (MediaStreamDetector.isLikelyAdUrl(src) ||
+                    MediaStreamDetector.isLikelyPreviewUrl(src) ||
+                    isBlockedByAdblock(src)
+                ) {
                     return false
                 }
                 val detected = MediaStreamDetector.detectFromUrl(
@@ -69,7 +80,8 @@ class MediaJsBridge(
                     kind = mediaKind,
                     format = MediaStreamDetector.inferFormatFromUrl(src, mediaKind),
                     pageUrl = getPageUrl(),
-                    userAgent = getUserAgent()
+                    userAgent = getUserAgent(),
+                    qualityHeight = if (mediaKind == MediaKind.VIDEO) MediaStreamDetector.inferQualityHeight(src) else 0
                 )
                 detected.copy(
                     subtitles = subtitles,
@@ -96,24 +108,57 @@ class MediaJsBridge(
         }
 
         if (resolved == null) return false
-        if (MediaStreamDetector.isLikelyAdUrl(resolved.url) || isBlockedByAdblock(resolved.url)) {
+        if (MediaStreamDetector.isLikelyAdUrl(resolved.url) ||
+            MediaStreamDetector.isLikelyPreviewUrl(resolved.url) ||
+            isBlockedByAdblock(resolved.url)
+        ) {
             return false
         }
 
-        val updated = mediaRegistry.record(resolved)
+        val allVariants = if (mediaKind == MediaKind.VIDEO) {
+            mediaRegistry.collectVideoVariants(parsedVariants)
+        } else {
+            emptyList()
+        }
+
+        // Auto-upgrade from default lower-res stream (e.g. 720p) to master playlist or highest extracted quality (e.g. 4K)
+        if (mediaKind == MediaKind.VIDEO &&
+            !src.startsWith("blob:", ignoreCase = true) &&
+            !resolved.isMasterPlaylist &&
+            parsedVariants.isNotEmpty()
+        ) {
+            val masterUpgrade = parsedVariants.firstOrNull { it.isMaster && it.url != resolved!!.url }
+            val bestResUpgrade = parsedVariants
+                .filter { it.url != resolved!!.url && it.height > resolved!!.qualityHeight }
+                .maxByOrNull { it.height }
+            val upgrade = masterUpgrade ?: bestResUpgrade
+            if (upgrade != null) {
+                resolved = resolved.copy(
+                    url = upgrade.url,
+                    format = upgrade.format,
+                    qualityHeight = upgrade.height,
+                    qualityLabel = upgrade.label,
+                    isMasterPlaylist = upgrade.isMaster,
+                    fallbackUrl = resolved.url
+                )
+            }
+        }
+
+        val finalMedia = resolved.copy(variants = allVariants)
+        val updated = mediaRegistry.record(finalMedia)
         mainHandler.post { onStreamsUpdated(updated) }
 
         val now = System.currentTimeMillis()
         if (!isAutoCatchEnabled() || now < suppressAutoCatchUntilMs) return false
 
-        if (resolved.url == lastLaunchedUrl && now - lastLaunchedMs < 1500L) {
+        if (finalMedia.url == lastLaunchedUrl && now - lastLaunchedMs < 1500L) {
             return true
         }
-        lastLaunchedUrl = resolved.url
+        lastLaunchedUrl = finalMedia.url
         lastLaunchedMs = now
 
         mainHandler.post {
-            onLaunchPlayer(resolved)
+            onLaunchPlayer(finalMedia)
         }
         return true
     }
@@ -123,18 +168,28 @@ class MediaJsBridge(
         src: String,
         kind: String,
         title: String,
-        tracksJson: String
+        tracksJson: String,
+        variantsJson: String = "[]"
     ) {
         if (!src.startsWith("http://", ignoreCase = true) &&
             !src.startsWith("https://", ignoreCase = true)
         ) {
             return
         }
-        if (MediaStreamDetector.isLikelyAdUrl(src) || isBlockedByAdblock(src)) {
+        if (MediaStreamDetector.isLikelyAdUrl(src) ||
+            MediaStreamDetector.isLikelyPreviewUrl(src) ||
+            isBlockedByAdblock(src)
+        ) {
             return
         }
         val mediaKind = if (kind.equals("audio", ignoreCase = true)) MediaKind.AUDIO else MediaKind.VIDEO
         val subtitles = parseSubtitles(tracksJson)
+        val parsedVariants = if (mediaKind == MediaKind.VIDEO) {
+            parseVariants(variantsJson, getPageUrl(), title)
+        } else {
+            emptyList()
+        }
+        val inferredHeight = if (mediaKind == MediaKind.VIDEO) MediaStreamDetector.inferQualityHeight(src) else 0
         val media = (MediaStreamDetector.detectFromUrl(
             url = src,
             pageUrl = getPageUrl(),
@@ -146,11 +201,78 @@ class MediaJsBridge(
             kind = mediaKind,
             format = MediaStreamDetector.inferFormatFromUrl(src, mediaKind),
             pageUrl = getPageUrl(),
-            userAgent = getUserAgent()
-        )).copy(subtitles = subtitles)
+            userAgent = getUserAgent(),
+            qualityHeight = inferredHeight
+        )).copy(
+            subtitles = subtitles,
+            variants = if (mediaKind == MediaKind.VIDEO) mediaRegistry.collectVideoVariants(parsedVariants) else emptyList()
+        )
 
         val updated = mediaRegistry.record(media)
         mainHandler.post { onStreamsUpdated(updated) }
+    }
+
+    private fun parseVariants(
+        variantsJson: String,
+        pageUrl: String?,
+        title: String
+    ): List<QualityVariant> {
+        if (variantsJson.isBlank() || variantsJson == "[]") return emptyList()
+        val ua = getUserAgent()
+        return runCatching {
+            val arr = JSONArray(variantsJson)
+            val seen = LinkedHashMap<String, QualityVariant>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = obj.optString("url").trim()
+                if (!url.startsWith("http://", ignoreCase = true) &&
+                    !url.startsWith("https://", ignoreCase = true)
+                ) {
+                    continue
+                }
+                if (MediaStreamDetector.isLikelyAdUrl(url) ||
+                    MediaStreamDetector.isLikelyPreviewUrl(url) ||
+                    isBlockedByAdblock(url)
+                ) {
+                    continue
+                }
+                val rawLabel = obj.optString("label").trim()
+                val fmt = MediaStreamDetector.inferFormatFromUrl(url, MediaKind.VIDEO)
+                val height = MediaStreamDetector.inferQualityHeight(url, rawLabel.ifBlank { null })
+                val master = MediaStreamDetector.isLikelyMasterPlaylist(url, fmt)
+                val label = when {
+                    master && height == 0 -> "Auto (${fmt.label})"
+                    height > 0 -> MediaStreamDetector.formatQualityLabel(height)
+                    rawLabel.isNotBlank() -> rawLabel
+                    else -> fmt.label
+                }
+                val variant = QualityVariant(
+                    url = url,
+                    label = label,
+                    height = height,
+                    format = fmt,
+                    isMaster = master
+                )
+                val existing = seen[url]
+                if (existing == null || variant.height > existing.height) {
+                    seen[url] = variant
+                }
+                mediaRegistry.record(
+                    DetectedMedia(
+                        url = url,
+                        title = title.trim().ifEmpty { "Web Video" },
+                        kind = MediaKind.VIDEO,
+                        format = fmt,
+                        pageUrl = pageUrl,
+                        userAgent = ua,
+                        qualityHeight = height,
+                        qualityLabel = label,
+                        isMasterPlaylist = master
+                    )
+                )
+            }
+            seen.values.toList()
+        }.getOrElse { emptyList() }
     }
 
     fun resetLaunchThrottle() {

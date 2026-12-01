@@ -81,6 +81,9 @@ class UrlUtilsAndEs5ScriptsTest {
             assertFalse("Found ES2020 nullish coalescing '??' in: $js", js.contains("??"))
             assertTrue("Expected IIFE wrapper in: $js", js.contains("(function(){"))
         }
+
+        assertTrue(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("isPreviewVideo"))
+        assertTrue(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("extractVariantsJson"))
     }
 
     @Test

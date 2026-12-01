@@ -82,6 +82,9 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.obsidian.tvbrowser.media.DetectedMedia
 import com.obsidian.tvbrowser.media.MediaKind
+import com.obsidian.tvbrowser.media.MediaStreamDetector
+import com.obsidian.tvbrowser.media.QualityVariant
+import com.obsidian.tvbrowser.media.StreamFormat
 import com.obsidian.tvbrowser.media.TrackOption
 import com.obsidian.tvbrowser.media.VideoQualityOption
 import com.obsidian.tvbrowser.media.VideoResizeMode
@@ -139,9 +142,25 @@ fun NativeMediaPlayer(
     var resizeMode by remember { mutableStateOf(VideoResizeMode.FIT) }
 
     var videoQualities by remember { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
-    var selectedQualityLabel by remember { mutableStateOf("Auto") }
+    var selectedQualityLabel by remember(initialMedia.url) {
+        mutableStateOf(initialMedia.qualityLabel ?: "Auto")
+    }
     var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
+
+    val combinedQualities = remember(
+        videoQualities,
+        activeMedia.variants,
+        availableStreams,
+        activeMedia.url
+    ) {
+        buildCombinedQualities(
+            adaptiveQualities = videoQualities,
+            mediaVariants = activeMedia.variants,
+            availableStreams = availableStreams,
+            activeUrl = activeMedia.url
+        )
+    }
 
     var hudVisible by remember { mutableStateOf(true) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
@@ -184,7 +203,6 @@ fun NativeMediaPlayer(
         isBuffering = true
         cueLines = emptyList()
         videoQualities = emptyList()
-        selectedQualityLabel = "Auto"
         audioTracks = emptyList()
         subtitleTracks = emptyList()
 
@@ -248,9 +266,23 @@ fun NativeMediaPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                isBuffering = false
-                errorMessage = error.localizedMessage ?: "Unable to play this stream"
-                hudVisible = true
+                val fallback = activeMedia.fallbackUrl
+                if (fallback != null && activeMedia.url != fallback && exoPlayer.currentPosition < 2500L) {
+                    selectedQualityLabel = "Auto"
+                    activeMedia = activeMedia.copy(
+                        url = fallback,
+                        format = MediaStreamDetector.inferFormatFromUrl(fallback, activeMedia.kind),
+                        qualityHeight = MediaStreamDetector.inferQualityHeight(fallback),
+                        qualityLabel = null,
+                        fallbackUrl = null
+                    )
+                    transientFeedback = "Using default quality"
+                    transientTick++
+                } else {
+                    isBuffering = false
+                    errorMessage = error.localizedMessage ?: "Unable to play this stream"
+                    hudVisible = true
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -948,6 +980,54 @@ fun NativeMediaPlayer(
                             }
 
                             if (activeMedia.kind == MediaKind.VIDEO) {
+                                val qualityBadgeText = when {
+                                    videoHeight >= 2160 -> "4K"
+                                    videoHeight >= 1440 -> "2K"
+                                    videoHeight > 0 -> "${videoHeight}p"
+                                    selectedQualityLabel.startsWith("Auto") -> "Auto"
+                                    else -> selectedQualityLabel.substringBefore(' ')
+                                }
+                                Surface(
+                                    onClick = { drawerPage = SettingsDrawerPage.QUALITY },
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .focusProperties { up = seekBarFocus }
+                                        .onFocusChanged {
+                                            if (it.isFocused) {
+                                                focusedControlHint = "Quality: $selectedQualityLabel"
+                                            }
+                                        },
+                                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+                                    scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                                    colors = obsidianSurfaceColors(
+                                        containerColor = Color.White.copy(alpha = 0.12f),
+                                        focusedContainerColor = Color.White.copy(alpha = 0.26f)
+                                    ),
+                                    border = obsidianSurfaceBorder(
+                                        focusedColor = Color.White,
+                                        defaultColor = Color.White.copy(alpha = 0.18f),
+                                        radiusDp = 50
+                                    )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = qualityBadgeText,
+                                            color = if (videoHeight >= 2160 || selectedQualityLabel.contains("4K")) {
+                                                ObsidianColors.Accent
+                                            } else {
+                                                Color.White
+                                            },
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
                                 CircularHudIconButton(
                                     icon = ObsidianIcons.AspectRatio,
                                     contentDescription = "Aspect Ratio",
@@ -1122,10 +1202,15 @@ fun NativeMediaPlayer(
                         when (drawerPage) {
                             SettingsDrawerPage.MAIN -> {
                                 if (activeMedia.kind == MediaKind.VIDEO) {
+                                    val mainQualityValue = if (selectedQualityLabel == "Auto" && videoHeight > 0) {
+                                        "Auto (${MediaStreamDetector.formatQualityLabel(videoHeight).substringBefore(' ')})"
+                                    } else {
+                                        selectedQualityLabel
+                                    }
                                     item {
                                         DrawerMenuRow(
                                             label = "Quality",
-                                            value = selectedQualityLabel,
+                                            value = mainQualityValue,
                                             focusScale = focusScale,
                                             modifier = Modifier.focusRequester(drawerFirstFocus),
                                             onClick = { drawerPage = SettingsDrawerPage.QUALITY }
@@ -1219,28 +1304,61 @@ fun NativeMediaPlayer(
                                                 .buildUpon()
                                                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                                                 .build()
+                                            val master = activeMedia.variants.firstOrNull { it.isMaster }
                                             selectedQualityLabel = "Auto"
+                                            if (master != null && master.url != activeMedia.url) {
+                                                activeMedia = activeMedia.copy(
+                                                    url = master.url,
+                                                    format = master.format,
+                                                    startPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                                                    qualityHeight = 0,
+                                                    qualityLabel = null,
+                                                    isMasterPlaylist = true,
+                                                    fallbackUrl = activeMedia.url
+                                                )
+                                            }
                                             drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
                                 }
-                                itemsIndexed(videoQualities) { _, q ->
+                                itemsIndexed(combinedQualities) { _, q ->
                                     OptionChoiceRow(
                                         label = q.label,
-                                        selected = selectedQualityLabel == q.label,
+                                        selected = selectedQualityLabel == q.label ||
+                                            (q.variantUrl != null && q.variantUrl == activeMedia.url),
                                         focusScale = focusScale,
                                         onClick = {
-                                            val groups = exoPlayer.currentTracks.groups
-                                            if (q.groupIndex in groups.indices) {
-                                                val group = groups[q.groupIndex].mediaTrackGroup
-                                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                    .buildUpon()
-                                                    .setOverrideForType(
-                                                        TrackSelectionOverride(group, listOf(q.trackIndex))
-                                                    )
-                                                    .build()
+                                            if (q.variantUrl == null) {
+                                                val groups = exoPlayer.currentTracks.groups
+                                                if (q.groupIndex in groups.indices) {
+                                                    val group = groups[q.groupIndex].mediaTrackGroup
+                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                        .buildUpon()
+                                                        .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                                                        .setOverrideForType(
+                                                            TrackSelectionOverride(group, listOf(q.trackIndex))
+                                                        )
+                                                        .build()
+                                                    selectedQualityLabel = q.label
+                                                }
+                                            } else {
                                                 selectedQualityLabel = q.label
+                                                if (q.variantUrl != activeMedia.url) {
+                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                                        .buildUpon()
+                                                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                                        .build()
+                                                    activeMedia = activeMedia.copy(
+                                                        url = q.variantUrl,
+                                                        format = q.variantFormat ?: activeMedia.format,
+                                                        startPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                                                        qualityHeight = q.height,
+                                                        qualityLabel = q.label,
+                                                        isMasterPlaylist = q.isMaster,
+                                                        fallbackUrl = activeMedia.fallbackUrl ?: activeMedia.url
+                                                    )
+                                                }
                                             }
                                             drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
@@ -1357,6 +1475,7 @@ fun NativeMediaPlayer(
                                         focusScale = focusScale,
                                         modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier,
                                         onClick = {
+                                            selectedQualityLabel = stream.qualityLabel ?: "Auto"
                                             activeMedia = stream
                                             drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
@@ -1830,15 +1949,15 @@ private fun parseMediaTracks(tracks: Tracks): ParsedTracksResult {
         when (group.type) {
             C.TRACK_TYPE_VIDEO -> {
                 for (i in 0 until group.length) {
-                    if (!group.isTrackSupported(i)) continue
+                    if (!group.isTrackSupported(i, true)) continue
                     val fmt = group.getTrackFormat(i)
                     val h = fmt.height
                     val br = fmt.bitrate
-                    val label = when {
-                        h > 0 && br > 0 -> "${h}p (${br / 1000} kbps)"
-                        h > 0 -> "${h}p"
-                        br > 0 -> "${br / 1000} kbps"
-                        else -> "Video Track ${i + 1}"
+                    val baseLabel = MediaStreamDetector.formatQualityLabel(h, bitrate = br)
+                    val label = if (h > 0 && br > 0) {
+                        "$baseLabel (${br / 1000} kbps)"
+                    } else {
+                        baseLabel
                     }
                     qualities.add(VideoQualityOption(label, groupIdx, i, h, br))
                 }
@@ -1873,6 +1992,66 @@ private fun parseMediaTracks(tracks: Tracks): ParsedTracksResult {
         videoQualities = sortedQualities,
         audioTracks = audio,
         subtitleTracks = subs
+    )
+}
+
+private fun buildCombinedQualities(
+    adaptiveQualities: List<VideoQualityOption>,
+    mediaVariants: List<QualityVariant>,
+    availableStreams: List<DetectedMedia>,
+    activeUrl: String
+): List<VideoQualityOption> {
+    val out = ArrayList<VideoQualityOption>(adaptiveQualities.size + mediaVariants.size + 4)
+    out.addAll(adaptiveQualities)
+
+    val byUrl = LinkedHashMap<String, QualityVariant>()
+    for (v in mediaVariants) {
+        if (!byUrl.containsKey(v.url)) {
+            byUrl[v.url] = v
+        }
+    }
+    for (s in availableStreams) {
+        if (s.kind != MediaKind.VIDEO) continue
+        if (!byUrl.containsKey(s.url)) {
+            val h = s.qualityHeight.takeIf { it > 0 } ?: MediaStreamDetector.inferQualityHeight(s.url)
+            val lbl = s.qualityLabel ?: if (s.isMasterPlaylist) "Auto (${s.format.label})" else MediaStreamDetector.formatQualityLabel(h, s.format.label)
+            byUrl[s.url] = QualityVariant(
+                url = s.url,
+                label = lbl,
+                height = h,
+                format = s.format,
+                isMaster = s.isMasterPlaylist
+            )
+        }
+    }
+
+    for (v in byUrl.values) {
+        if (v.url == activeUrl && adaptiveQualities.isNotEmpty()) continue
+        if (v.isMaster && v.height == 0 && v.url == activeUrl) continue
+        val fmtSuffix = v.format.label
+        val displayLabel = if (v.label.contains(fmtSuffix, ignoreCase = true)) {
+            v.label
+        } else {
+            "${v.label} · $fmtSuffix"
+        }
+        out.add(
+            VideoQualityOption(
+                label = displayLabel,
+                groupIndex = -1,
+                trackIndex = -1,
+                height = v.height,
+                bitrate = 0,
+                variantUrl = v.url,
+                variantFormat = v.format,
+                isMaster = v.isMaster
+            )
+        )
+    }
+
+    return out.sortedWith(
+        compareByDescending<VideoQualityOption> { it.height }
+            .thenBy { if (it.variantUrl == null) 0 else 1 }
+            .thenByDescending { it.bitrate }
     )
 }
 
