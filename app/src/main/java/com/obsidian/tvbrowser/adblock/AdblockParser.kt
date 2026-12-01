@@ -1,0 +1,234 @@
+package com.obsidian.tvbrowser.adblock
+
+import java.util.Locale
+
+class AdblockRuleBuilder {
+
+    private val blockedDomains = HashSet<String>(4096)
+    private val allowedDomains = HashSet<String>(256)
+    private val blockedPatterns = LinkedHashSet<String>(512)
+    private val allowedPatterns = LinkedHashSet<String>(128)
+    private val globalCosmetic = LinkedHashSet<String>(256)
+    private val domainCosmetic = HashMap<String, LinkedHashSet<String>>(256)
+
+    fun parseText(content: String): AdblockRuleBuilder {
+        content.lineSequence().forEach { parseLine(it) }
+        return this
+    }
+
+    fun parseLine(rawLine: String) {
+        val line = rawLine.trim()
+        if (line.isEmpty()) return
+        if (line.startsWith("!") || line.startsWith("[Adblock", ignoreCase = true)) return
+
+        // Cosmetic element hiding: ##selector or domain1,domain2##selector
+        // Skip unsupported extended/exception/scriptlet selectors (#@#, #?#, #%#, ##+js)
+        val cosmeticIdx = line.indexOf("##")
+        if (cosmeticIdx >= 0) {
+            if (line.contains("#@#") || line.contains("#?#") || line.contains("#%#")) return
+            val selector = line.substring(cosmeticIdx + 2).trim()
+            if (selector.isEmpty() || selector.startsWith("+js(") || selector.startsWith("-abp-")) return
+            if (selector.length > 240) return
+
+            val domainPart = line.substring(0, cosmeticIdx).trim()
+            if (domainPart.isEmpty()) {
+                globalCosmetic.add(selector)
+            } else {
+                val domains = domainPart.split(',')
+                for (rawDom in domains) {
+                    val dom = rawDom.trim().lowercase(Locale.US)
+                    if (dom.isEmpty() || dom.startsWith("~")) continue
+                    if (isValidDomain(dom)) {
+                        domainCosmetic.getOrPut(dom) { LinkedHashSet() }.add(selector)
+                    }
+                }
+            }
+            return
+        }
+
+        // Ignore cosmetic exception / extended rules without standard ##
+        if (line.contains("#@#") || line.contains("#?#") || line.contains("#%#")) return
+
+        // Standalone comment line
+        if (line.startsWith("#")) return
+
+        // Exception rules: @@...
+        if (line.startsWith("@@")) {
+            parseNetworkRule(line.substring(2).trim(), isException = true)
+            return
+        }
+
+        // Hosts-file entry: 0.0.0.0 host, 127.0.0.1 host, :: host
+        if (tryParseHostsLine(line)) return
+
+        parseNetworkRule(line, isException = false)
+    }
+
+    private fun tryParseHostsLine(line: String): Boolean {
+        val hashIdx = line.indexOf('#')
+        val clean = (if (hashIdx >= 0) line.substring(0, hashIdx) else line).trim()
+        if (clean.isEmpty()) return true
+
+        val firstSpace = clean.indexOfFirst { it == ' ' || it == '\t' }
+        if (firstSpace < 0) return false
+
+        val ipToken = clean.substring(0, firstSpace)
+        if (ipToken != "0.0.0.0" && ipToken != "127.0.0.1" && ipToken != "::" && ipToken != "::1") {
+            return false
+        }
+
+        val rest = clean.substring(firstSpace + 1).trim()
+        if (rest.isEmpty()) return true
+
+        rest.split(' ', '\t').forEach { token ->
+            val host = token.trim().lowercase(Locale.US)
+            if (host.isNotEmpty() && !IGNORED_HOSTS.contains(host) && isValidDomain(host)) {
+                blockedDomains.add(host)
+            }
+        }
+        return true
+    }
+
+    private fun parseNetworkRule(rawRule: String, isException: Boolean) {
+        if (rawRule.isEmpty()) return
+
+        // Strip trailing $options if present, skipping regex literals (/.../)
+        var rule = rawRule
+        if (!rule.startsWith("/")) {
+            val dollarIdx = rule.lastIndexOf('$')
+            if (dollarIdx > 0) {
+                val options = rule.substring(dollarIdx + 1).lowercase(Locale.US)
+                // Skip domain-scoped or negated-option rules we cannot evaluate accurately
+                if (options.contains("domain=") || options.contains("popup") || options.contains("csp=")) {
+                    return
+                }
+                rule = rule.substring(0, dollarIdx)
+            }
+        } else if (rule.endsWith("/") && rule.length > 2) {
+            // Regex rules not supported in ultra-lightweight matcher
+            return
+        }
+
+        rule = rule.trim().lowercase(Locale.US)
+        if (rule.isEmpty()) return
+
+        if (rule.startsWith("||")) {
+            val body = rule.substring(2)
+            val caretIdx = body.indexOf('^')
+            val slashIdx = body.indexOf('/')
+            val hasOnlyDomainBoundary = caretIdx > 0 &&
+                (caretIdx == body.length - 1) &&
+                slashIdx < 0 &&
+                !body.contains('*')
+            if (hasOnlyDomainBoundary) {
+                val dom = body.substring(0, caretIdx).trimEnd('.')
+                if (isValidDomain(dom)) {
+                    if (isException) allowedDomains.add(dom) else blockedDomains.add(dom)
+                }
+                return
+            }
+
+            // Domain without caret or with path, e.g. ||example.com or ||example.com/ads*
+            if (caretIdx < 0 && slashIdx < 0 && !body.contains('*') && isValidDomain(body)) {
+                if (isException) allowedDomains.add(body) else blockedDomains.add(body)
+                return
+            }
+
+            // Convert ||domain/path^ or ||domain^/path to URL pattern
+            val normalizedPattern = body.trimEnd('^').replace("^", "/")
+            if (normalizedPattern.length >= 3) {
+                if (isException) allowedPatterns.add(normalizedPattern) else blockedPatterns.add(normalizedPattern)
+            }
+            return
+        }
+
+        // Plain domain line (like from domain-only blocklists)
+        val trimmedRule = rule.trimStart('|').trimEnd('^', '|')
+        if (!trimmedRule.contains('/') && !trimmedRule.contains('*') && !trimmedRule.contains('?') &&
+            isValidDomain(trimmedRule)
+        ) {
+            if (isException) allowedDomains.add(trimmedRule) else blockedDomains.add(trimmedRule)
+            return
+        }
+
+        // URL substring or wildcard pattern (e.g. /ads/banner, doubleclick.net/pagead, *adserver*)
+        val cleanPattern = trimmedRule.replace("^", "/")
+        if (cleanPattern.length >= 4 && !cleanPattern.all { it == '*' || it == '/' }) {
+            if (isException) allowedPatterns.add(cleanPattern) else blockedPatterns.add(cleanPattern)
+        }
+    }
+
+    fun build(): AdblockSnapshot {
+        val domainMap = HashMap<String, List<String>>(domainCosmetic.size)
+        for ((k, v) in domainCosmetic) {
+            domainMap[k] = v.toList()
+        }
+        return AdblockSnapshot(
+            blockedDomains = blockedDomains.toHashSet(),
+            allowedDomains = allowedDomains.toHashSet(),
+            blockedPatterns = blockedPatterns.toList(),
+            allowedPatterns = allowedPatterns.toList(),
+            globalCosmeticSelectors = globalCosmetic.toList(),
+            domainCosmeticSelectors = domainMap
+        )
+    }
+
+    companion object {
+        private val IGNORED_HOSTS = setOf(
+            "localhost",
+            "localhost.localdomain",
+            "local",
+            "broadcasthost",
+            "ip6-localhost",
+            "ip6-loopback",
+            "ip6-localnet",
+            "ip6-mcastprefix",
+            "ip6-allnodes",
+            "ip6-allrouters",
+            "0.0.0.0"
+        )
+
+        fun isValidDomain(candidate: String): Boolean {
+            if (candidate.length < 3 || candidate.length > 253) return false
+            if (!candidate.contains('.')) return false
+            var prevDot = true
+            for (i in candidate.indices) {
+                val c = candidate[i]
+                val valid = (c in 'a'..'z') || (c in '0'..'9') || c == '-' || c == '.' || c == '_'
+                if (!valid) return false
+                if (c == '.') {
+                    if (prevDot) return false
+                    prevDot = true
+                } else {
+                    prevDot = false
+                }
+            }
+            if (prevDot) return false
+            // Reject raw IPv4 strings
+            return !candidate.all { it.isDigit() || it == '.' }
+        }
+
+        /**
+         * Splits multi-line pasted user input into:
+         * - first: http(s) subscription URLs
+         * - second: raw adblock/hosts/domain rules
+         */
+        fun splitPastedInput(raw: String): Pair<List<String>, List<String>> {
+            val urls = LinkedHashSet<String>()
+            val rawRules = ArrayList<String>()
+            raw.lineSequence().forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) return@forEach
+                if ((trimmed.startsWith("https://", ignoreCase = true) ||
+                        trimmed.startsWith("http://", ignoreCase = true)) &&
+                    !trimmed.contains(' ')
+                ) {
+                    urls.add(trimmed)
+                } else {
+                    rawRules.add(trimmed)
+                }
+            }
+            return urls.toList() to rawRules
+        }
+    }
+}

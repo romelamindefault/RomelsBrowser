@@ -1,0 +1,88 @@
+package com.obsidian.tvbrowser.adblock
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+class AdblockEngine(private val repository: AdblockRepository) {
+
+    @Volatile
+    private var snapshot: AdblockSnapshot = AdblockSnapshot.EMPTY
+
+    private val executor = Executors.newSingleThreadExecutor()
+
+    private val _stats = MutableStateFlow(AdblockStats())
+    val stats: StateFlow<AdblockStats> = _stats.asStateFlow()
+
+    private val pageBlockedCounter = AtomicInteger(0)
+    private val _pageBlockedCount = MutableStateFlow(0)
+    val pageBlockedCount: StateFlow<Int> = _pageBlockedCount.asStateFlow()
+
+    private val totalBlockedCounter = AtomicInteger(0)
+    private val _totalBlockedCount = MutableStateFlow(0)
+    val totalBlockedCount: StateFlow<Int> = _totalBlockedCount.asStateFlow()
+
+    init {
+        reloadFromDiskAsync()
+    }
+
+    fun reloadFromDiskAsync(onDone: (() -> Unit)? = null) {
+        executor.execute {
+            reloadFromDiskSync()
+            onDone?.invoke()
+        }
+    }
+
+    fun reloadFromDiskSync() {
+        val builder = AdblockRuleBuilder()
+        builder.parseText(DefaultRules.BUILTIN_BASELINE_RULES)
+
+        for (entry in repository.lists.value) {
+            if (!entry.enabled) continue
+            val cached = repository.readCachedText(entry.id) ?: continue
+            builder.parseText(cached)
+        }
+
+        val custom = repository.customRules.value
+        if (custom.isNotBlank()) {
+            builder.parseText(custom)
+        }
+
+        val built = builder.build()
+        snapshot = built
+        _stats.value = built.stats
+    }
+
+    fun shouldBlockRequest(
+        url: String,
+        pageHost: String?,
+        isMainFrame: Boolean,
+        adblockEnabled: Boolean
+    ): Boolean {
+        if (!adblockEnabled || isMainFrame) return false
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) {
+            return false
+        }
+        val blocked = snapshot.shouldBlock(url, pageHost)
+        if (blocked) {
+            _pageBlockedCount.value = pageBlockedCounter.incrementAndGet()
+            _totalBlockedCount.value = totalBlockedCounter.incrementAndGet()
+        }
+        return blocked
+    }
+
+    fun resetPageBlockedCount() {
+        pageBlockedCounter.set(0)
+        _pageBlockedCount.value = 0
+    }
+
+    fun getCosmeticCss(pageHost: String?): String = snapshot.getCosmeticCss(pageHost)
+
+    fun shutdown() {
+        executor.shutdownNow()
+    }
+}

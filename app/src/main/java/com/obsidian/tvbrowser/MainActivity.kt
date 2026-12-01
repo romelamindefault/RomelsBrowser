@@ -1,0 +1,171 @@
+package com.obsidian.tvbrowser
+
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.obsidian.tvbrowser.adblock.AdblockEngine
+import com.obsidian.tvbrowser.adblock.AdblockRepository
+import com.obsidian.tvbrowser.data.FavoritesRepository
+import com.obsidian.tvbrowser.data.SettingsRepository
+import com.obsidian.tvbrowser.ui.BrowserApp
+import com.obsidian.tvbrowser.ui.BrowserController
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var settingsRepo: SettingsRepository
+    private lateinit var favoritesRepo: FavoritesRepository
+    private lateinit var adblockRepo: AdblockRepository
+    private lateinit var adblockEngine: AdblockEngine
+
+    private val controller = BrowserController()
+    private var pendingExternalUrl by mutableStateOf<String?>(null)
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var backLongPressTriggered = false
+    private var lastExitBackMs = 0L
+
+    private val backLongPressRunnable = Runnable {
+        if (!controller.isHomeScreen && !controller.isVideoFullscreen && !controller.hasAnyModalOpen) {
+            backLongPressTriggered = true
+            controller.showOverlay = !controller.showOverlay
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
+
+        settingsRepo = SettingsRepository(applicationContext)
+        favoritesRepo = FavoritesRepository(applicationContext)
+        adblockRepo = AdblockRepository(applicationContext)
+        adblockEngine = AdblockEngine(adblockRepo)
+
+        extractExternalUrl(intent)?.let { pendingExternalUrl = it }
+
+        setContent {
+            BrowserApp(
+                controller = controller,
+                settingsRepo = settingsRepo,
+                favoritesRepo = favoritesRepo,
+                adblockRepo = adblockRepo,
+                adblockEngine = adblockEngine,
+                pendingExternalUrl = pendingExternalUrl,
+                onExternalUrlConsumed = { pendingExternalUrl = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractExternalUrl(intent)?.let { pendingExternalUrl = it }
+    }
+
+    private fun extractExternalUrl(intent: Intent?): String? {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val data = intent.dataString
+            if (!data.isNullOrBlank()) return data
+        }
+        return null
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 1. MENU key toggles Floating Overlay Bar while browsing
+        if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (!controller.isHomeScreen && !controller.isVideoFullscreen) {
+                    if (controller.hasAnyModalOpen) {
+                        controller.closeTopModal()
+                    } else {
+                        controller.showOverlay = !controller.showOverlay
+                    }
+                }
+            }
+            return true
+        }
+
+        // 2. BACK key: long-press toggles overlay while browsing; short-press walks priority stack
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) {
+                    backLongPressTriggered = false
+                    if (!controller.isHomeScreen && !controller.isVideoFullscreen && !controller.hasAnyModalOpen) {
+                        mainHandler.postDelayed(backLongPressRunnable, LONG_PRESS_BACK_MS)
+                    }
+                }
+                return true
+            } else if (event.action == KeyEvent.ACTION_UP) {
+                mainHandler.removeCallbacks(backLongPressRunnable)
+                if (backLongPressTriggered) {
+                    backLongPressTriggered = false
+                    return true
+                }
+                handleShortBack()
+                return true
+            }
+        }
+
+        // 3. Route D-pad & Center/Enter to virtual cursor when browsing cleanly
+        val isBrowsingWithCursor = !controller.isHomeScreen &&
+            !controller.showOverlay &&
+            !controller.hasAnyModalOpen &&
+            !controller.isVideoFullscreen
+
+        if (isBrowsingWithCursor) {
+            val handled = controller.cursorLayout?.handleKeyEvent(event) == true
+            if (handled) return true
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleShortBack() {
+        val chrome = controller.webChromeClient
+        if (chrome != null && chrome.isInFullscreenVideo) {
+            chrome.onHideCustomView()
+            return
+        }
+        if (controller.closeTopModal()) {
+            return
+        }
+        if (!controller.isHomeScreen && controller.showOverlay) {
+            controller.showOverlay = false
+            return
+        }
+        if (!controller.isHomeScreen) {
+            val webView = controller.cursorLayout?.webView
+            if (webView != null && webView.canGoBack()) {
+                webView.goBack()
+            } else {
+                controller.isHomeScreen = true
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastExitBackMs < 2000L) {
+            finish()
+        } else {
+            lastExitBackMs = now
+            Toast.makeText(this, "Press Back again to exit", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(backLongPressRunnable)
+        adblockEngine.shutdown()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val LONG_PRESS_BACK_MS = 480L
+    }
+}

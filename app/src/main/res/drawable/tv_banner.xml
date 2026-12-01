@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep obsidian background -->
+    <path
+        android:fillColor="#090A0D"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Subtle top-right ambient glow ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M280,24m-74,0a74,74 0,1 1,148 0a74,74 0,1 1,-148 0"
+        android:strokeWidth="1"
+        android:strokeColor="#161C28" />
+
+    <!-- Fine inner frame -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10,10h300v160h-300z"
+        android:strokeWidth="1"
+        android:strokeColor="#181C24" />
+
+    <!-- Obsidian Emblem (left of wordmark) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M82,90m-25,0a25,25 0,1 1,50 0a25,25 0,1 1,-50 0"
+        android:strokeWidth="3.2"
+        android:strokeColor="#E2E8F0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M82,90m-16,0a16,16 0,1 1,32 0a16,16 0,1 1,-32 0"
+        android:strokeWidth="1.2"
+        android:strokeColor="#38BDF8" />
+    <path
+        android:fillColor="#7DD3FC"
+        android:pathData="M82,72L90,90L82,87Z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M82,72L74,90L82,87Z" />
+    <path
+        android:fillColor="#475569"
+        android:pathData="M82,108L74,90L82,93Z" />
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M82,108L90,90L82,93Z" />
+
+    <!-- Clean geometric wordmark: OBSIDIAN (x=124..254, y=79..97) -->
+    <!-- O -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M132,79a7,9 0 1,0 0.01,0z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+    <!-- B -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M146,79v18h6.5a4.5,4.5 0 0,0 0,-9h-6.5m0,-9h5.8a4.2,4.5 0 0,1 0,9"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+    <!-- S -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M172,82c-1,-2 -3,-3 -5.5,-3c-3,0 -5,1.8 -5,4.2c0,5.5 11,3.2 11,9.3c0,2.8 -2.4,4.5 -5.8,4.5c-2.8,0 -5,-1 -6,-3"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+    <!-- I -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M181,79v18"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+    <!-- D -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M190,79v18h4.5c5,0 8,-3.5 8,-9c0,-5.5 -3,-9 -8,-9z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+    <!-- I -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M210,79v18"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+    <!-- A -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M218,97l5.8,-18l5.8,18m-9.2,-6h6.8"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+    <!-- N -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M237,97v-18l11,18v-18"
+        android:strokeWidth="2.4"
+        android:strokeColor="#F1F5F9" />
+
+    <!-- Subtle accent bar under wordmark -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M126,106h34v2h-34z" />
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M164,106h84v2h-84z" />
+</vector>

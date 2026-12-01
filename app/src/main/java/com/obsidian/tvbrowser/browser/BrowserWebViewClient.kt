@@ -1,0 +1,110 @@
+package com.obsidian.tvbrowser.browser
+
+import android.graphics.Bitmap
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.obsidian.tvbrowser.adblock.AdblockEngine
+import java.io.ByteArrayInputStream
+
+class BrowserWebViewClient(
+    private val adblockEngine: AdblockEngine,
+    private val isAdblockEnabled: () -> Boolean,
+    private val isWebpageBoostEnabled: () -> Boolean,
+    private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit
+) : WebViewClient() {
+
+    @Volatile
+    var currentPageHost: String? = null
+
+    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+        val url = request?.url?.toString() ?: return false
+        return !(url.startsWith("http://", ignoreCase = true) ||
+            url.startsWith("https://", ignoreCase = true) ||
+            url.startsWith("about:", ignoreCase = true))
+    }
+
+    override fun shouldInterceptRequest(
+        view: WebView?,
+        request: WebResourceRequest?
+    ): WebResourceResponse? {
+        val url = request?.url?.toString() ?: return null
+        val isMainFrame = request.isForMainFrame
+        if (isMainFrame) {
+            currentPageHost = UrlUtils.extractHost(url)
+        }
+        val blocked = adblockEngine.shouldBlockRequest(
+            url = url,
+            pageHost = currentPageHost,
+            isMainFrame = isMainFrame,
+            adblockEnabled = isAdblockEnabled()
+        )
+        if (blocked) {
+            return WebResourceResponse(
+                "text/plain",
+                "utf-8",
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
+        return super.shouldInterceptRequest(view, request)
+    }
+
+    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+        super.onPageStarted(view, url, favicon)
+        val safeUrl = url ?: return
+        currentPageHost = UrlUtils.extractHost(safeUrl)
+        adblockEngine.resetPageBlockedCount()
+        onPageStartedCallback(
+            safeUrl,
+            view?.canGoBack() == true,
+            view?.canGoForward() == true
+        )
+        if (isWebpageBoostEnabled()) {
+            view?.evaluateJavascript(WebViewScripts.buildSpeedBoostScript(true), null)
+        }
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+        super.doUpdateVisitedHistory(view, url, isReload)
+        val safeUrl = url ?: return
+        currentPageHost = UrlUtils.extractHost(safeUrl)
+        onUrlUpdatedCallback(
+            safeUrl,
+            view?.canGoBack() == true,
+            view?.canGoForward() == true
+        )
+    }
+
+    override fun onPageFinished(view: WebView?, url: String?) {
+        super.onPageFinished(view, url)
+        val safeUrl = url ?: ""
+        val host = UrlUtils.extractHost(safeUrl)
+        currentPageHost = host
+
+        if (view != null) {
+            view.evaluateJavascript(
+                WebViewScripts.buildSpeedBoostScript(isWebpageBoostEnabled()),
+                null
+            )
+            val cosmeticCss = if (isAdblockEnabled()) {
+                adblockEngine.getCosmeticCss(host)
+            } else {
+                ""
+            }
+            view.evaluateJavascript(
+                WebViewScripts.buildCosmeticCssScript(cosmeticCss),
+                null
+            )
+        }
+
+        onPageFinishedCallback(
+            safeUrl,
+            view?.title,
+            view?.canGoBack() == true,
+            view?.canGoForward() == true
+        )
+    }
+}

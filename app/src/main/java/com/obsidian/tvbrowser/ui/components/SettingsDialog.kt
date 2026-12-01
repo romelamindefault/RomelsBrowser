@@ -1,0 +1,679 @@
+package com.obsidian.tvbrowser.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import com.obsidian.tvbrowser.adblock.AdblockStats
+import com.obsidian.tvbrowser.adblock.FilterListEntry
+import com.obsidian.tvbrowser.model.BrowserSettings
+import com.obsidian.tvbrowser.model.SearchEngine
+import com.obsidian.tvbrowser.model.SpeedMode
+import com.obsidian.tvbrowser.ui.theme.LocalSpeedMode
+import com.obsidian.tvbrowser.ui.theme.ObsidianColors
+import com.obsidian.tvbrowser.ui.theme.ObsidianIcons
+import com.obsidian.tvbrowser.ui.theme.obsidianSurfaceBorder
+import com.obsidian.tvbrowser.ui.theme.obsidianSurfaceColors
+import com.obsidian.tvbrowser.ui.theme.speedFocusScale
+
+@Composable
+fun SettingsDialog(
+    initialTab: Int,
+    settings: BrowserSettings,
+    adblockStats: AdblockStats,
+    totalBlockedSession: Int,
+    filterLists: List<FilterListEntry>,
+    customRules: String,
+    isUpdatingLists: Boolean,
+    updateStatusMessage: String?,
+    onSelectSpeedMode: (SpeedMode) -> Unit,
+    onToggleWebpageBoost: (Boolean) -> Unit,
+    onSelectSearchEngine: (SearchEngine) -> Unit,
+    onClearBrowsingData: () -> Unit,
+    onToggleAdblock: (Boolean) -> Unit,
+    onUpdateAllLists: () -> Unit,
+    onToggleList: (String) -> Unit,
+    onRemoveList: (String) -> Unit,
+    onPasteRulesOrUrls: (String) -> Unit,
+    onSaveCustomRules: (String) -> Unit,
+    onOpenQrImport: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val speedMode = LocalSpeedMode.current
+    val focusScale = speedFocusScale(speedMode)
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
+    val closeFocus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { closeFocus.requestFocus() }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianColors.OverlayScrim),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 660.dp, max = 820.dp)
+                .height(500.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(ObsidianColors.Surface)
+                .padding(24.dp)
+        ) {
+            // Header + Tabs + Close
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TabPill("Speed & General", activeTab == 0, focusScale) { activeTab = 0 }
+                    TabPill("Adblocker", activeTab == 1, focusScale) { activeTab = 1 }
+                    TabPill("Remote Controls", activeTab == 2, focusScale) { activeTab = 2 }
+                }
+
+                Surface(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .focusRequester(closeFocus),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                    colors = obsidianSurfaceColors(),
+                    border = obsidianSurfaceBorder(radiusDp = 10)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = ObsidianIcons.Close,
+                            contentDescription = "Close Settings",
+                            tint = ObsidianColors.TextPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            when (activeTab) {
+                0 -> GeneralAndSpeedTab(
+                    settings = settings,
+                    focusScale = focusScale,
+                    onSelectSpeedMode = onSelectSpeedMode,
+                    onToggleWebpageBoost = onToggleWebpageBoost,
+                    onSelectSearchEngine = onSelectSearchEngine,
+                    onClearBrowsingData = onClearBrowsingData
+                )
+
+                1 -> AdblockerTab(
+                    adblockEnabled = settings.adblockEnabled,
+                    stats = adblockStats,
+                    totalBlockedSession = totalBlockedSession,
+                    filterLists = filterLists,
+                    customRules = customRules,
+                    isUpdating = isUpdatingLists,
+                    updateStatusMessage = updateStatusMessage,
+                    focusScale = focusScale,
+                    onToggleAdblock = onToggleAdblock,
+                    onUpdateAllLists = onUpdateAllLists,
+                    onToggleList = onToggleList,
+                    onRemoveList = onRemoveList,
+                    onPasteRulesOrUrls = onPasteRulesOrUrls,
+                    onSaveCustomRules = onSaveCustomRules,
+                    onOpenQrImport = onOpenQrImport
+                )
+
+                else -> RemoteControlsTab()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabPill(
+    label: String,
+    selected: Boolean,
+    focusScale: Float,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+        colors = obsidianSurfaceColors(
+            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.16f) else ObsidianColors.SurfaceElevated,
+            focusedContainerColor = ObsidianColors.SurfaceFocused
+        ),
+        border = obsidianSurfaceBorder(
+            focusedColor = ObsidianColors.FocusRing,
+            defaultColor = if (selected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
+            radiusDp = 50
+        )
+    ) {
+        Text(
+            text = label,
+            color = if (selected) ObsidianColors.Accent else ObsidianColors.TextSecondary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun GeneralAndSpeedTab(
+    settings: BrowserSettings,
+    focusScale: Float,
+    onSelectSpeedMode: (SpeedMode) -> Unit,
+    onToggleWebpageBoost: (Boolean) -> Unit,
+    onSelectSearchEngine: (SearchEngine) -> Unit,
+    onClearBrowsingData: () -> Unit
+) {
+    var clearedNotice by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            SectionTitle("Built-In Speed Mode (Animation Scale)")
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SpeedMode.entries.forEach { mode ->
+                    val selected = settings.speedMode == mode
+                    Surface(
+                        onClick = { onSelectSpeedMode(mode) },
+                        modifier = Modifier.weight(1f),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                        colors = obsidianSurfaceColors(
+                            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.14f) else ObsidianColors.SurfaceElevated,
+                            focusedContainerColor = ObsidianColors.SurfaceFocused
+                        ),
+                        border = obsidianSurfaceBorder(
+                            focusedColor = ObsidianColors.FocusRing,
+                            defaultColor = if (selected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
+                            radiusDp = 12
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = mode.label,
+                                color = if (selected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = mode.description,
+                                color = ObsidianColors.TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            ToggleRow(
+                title = "In-Page Webpage Boost",
+                subtitle = "Injects lightweight ES5 CSS to eliminate webpage transition & smooth-scroll lag",
+                checked = settings.webpageBoostEnabled,
+                focusScale = focusScale,
+                onClick = { onToggleWebpageBoost(!settings.webpageBoostEnabled) }
+            )
+        }
+
+        item {
+            SectionTitle("Default Search Engine")
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SearchEngine.entries.forEach { engine ->
+                    val selected = settings.searchEngine == engine
+                    Surface(
+                        onClick = { onSelectSearchEngine(engine) },
+                        modifier = Modifier.weight(1f),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                        colors = obsidianSurfaceColors(
+                            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.14f) else ObsidianColors.SurfaceElevated,
+                            focusedContainerColor = ObsidianColors.SurfaceFocused
+                        ),
+                        border = obsidianSurfaceBorder(
+                            focusedColor = ObsidianColors.FocusRing,
+                            defaultColor = if (selected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
+                            radiusDp = 12
+                        )
+                    ) {
+                        Box(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = engine.label,
+                                color = if (selected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Browsing Data",
+                        color = ObsidianColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (clearedNotice) "Cache, cookies & history cleared" else "Clear WebView cache, cookies & history",
+                        color = if (clearedNotice) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                TvActionButton(
+                    label = "Clear Now",
+                    focusScale = focusScale,
+                    onClick = {
+                        onClearBrowsingData()
+                        clearedNotice = true
+                    },
+                    modifier = Modifier.width(130.dp),
+                    danger = true
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdblockerTab(
+    adblockEnabled: Boolean,
+    stats: AdblockStats,
+    totalBlockedSession: Int,
+    filterLists: List<FilterListEntry>,
+    customRules: String,
+    isUpdating: Boolean,
+    updateStatusMessage: String?,
+    focusScale: Float,
+    onToggleAdblock: (Boolean) -> Unit,
+    onUpdateAllLists: () -> Unit,
+    onToggleList: (String) -> Unit,
+    onRemoveList: (String) -> Unit,
+    onPasteRulesOrUrls: (String) -> Unit,
+    onSaveCustomRules: (String) -> Unit,
+    onOpenQrImport: () -> Unit
+) {
+    var pasteBox by remember { mutableStateOf("") }
+    var editingCustom by remember(customRules) { mutableStateOf(customRules) }
+    var pasteFeedback by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            ToggleRow(
+                title = "Pure Kotlin Adblocker",
+                subtitle = "${stats.domainRuleCount} domains · ${stats.patternRuleCount} patterns · ${stats.cosmeticSelectorCount} selectors · $totalBlockedSession blocked this session",
+                checked = adblockEnabled,
+                focusScale = focusScale,
+                onClick = { onToggleAdblock(!adblockEnabled) }
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TvActionButton(
+                    label = if (isUpdating) "Updating Lists..." else "Update All Lists",
+                    focusScale = focusScale,
+                    onClick = { if (!isUpdating) onUpdateAllLists() },
+                    modifier = Modifier.weight(1f),
+                    accent = true
+                )
+                TvActionButton(
+                    label = "Paste from Phone (QR)",
+                    focusScale = focusScale,
+                    onClick = onOpenQrImport,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (!updateStatusMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = updateStatusMessage,
+                    color = ObsidianColors.Accent,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        item {
+            SectionTitle("Subscribed Filter Lists (${filterLists.size})")
+        }
+
+        items(filterLists, key = { it.id }) { entry ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianColors.SurfaceElevated)
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = { onToggleList(entry.id) },
+                    modifier = Modifier.weight(1f),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                    colors = obsidianSurfaceColors(
+                        containerColor = ObsidianColors.Surface,
+                        focusedContainerColor = ObsidianColors.SurfaceFocused
+                    ),
+                    border = obsidianSurfaceBorder(radiusDp = 8)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.name,
+                                color = ObsidianColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val meta = buildString {
+                                append(if (entry.ruleCount > 0) "${entry.ruleCount} lines" else "Not cached yet")
+                                if (!entry.lastError.isNullOrBlank()) append(" · ${entry.lastError}")
+                            }
+                            Text(
+                                text = meta,
+                                color = if (!entry.lastError.isNullOrBlank()) ObsidianColors.Danger else ObsidianColors.TextMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (entry.enabled) "ON" else "OFF",
+                            color = if (entry.enabled) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = { onRemoveList(entry.id) },
+                    modifier = Modifier.size(38.dp),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                    colors = obsidianSurfaceColors(),
+                    border = obsidianSurfaceBorder(radiusDp = 8)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = ObsidianIcons.Trash,
+                            contentDescription = "Remove List",
+                            tint = ObsidianColors.Danger,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            SectionTitle("Direct Copy-Paste (URLs or Raw Rules)")
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(84.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianColors.Bg)
+                    .padding(12.dp)
+            ) {
+                if (pasteBox.isEmpty()) {
+                    Text(
+                        text = "Paste filter list URLs (https://...) or raw rules (||ads.example.com^, 0.0.0.0 tracker.net, @@||ok.com^, ##.ad)...",
+                        color = ObsidianColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                BasicTextField(
+                    value = pasteBox,
+                    onValueChange = { pasteBox = it },
+                    textStyle = TextStyle(color = ObsidianColors.TextPrimary, fontSize = 12.sp),
+                    cursorBrush = SolidColor(ObsidianColors.Accent),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TvActionButton(
+                    label = "Add Pasted URLs / Rules",
+                    focusScale = focusScale,
+                    onClick = {
+                        if (pasteBox.isNotBlank()) {
+                            onPasteRulesOrUrls(pasteBox)
+                            pasteBox = ""
+                            pasteFeedback = "Added and reloaded adblock rules."
+                        }
+                    },
+                    modifier = Modifier.width(220.dp),
+                    accent = true
+                )
+                if (pasteFeedback != null) {
+                    Text(
+                        text = pasteFeedback ?: "",
+                        color = ObsidianColors.ShieldGreen,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        item {
+            SectionTitle("Custom Raw Rules Editor")
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianColors.Bg)
+                    .padding(12.dp)
+            ) {
+                if (editingCustom.isEmpty()) {
+                    Text(
+                        text = "No custom rules saved yet.",
+                        color = ObsidianColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                BasicTextField(
+                    value = editingCustom,
+                    onValueChange = { editingCustom = it },
+                    textStyle = TextStyle(color = ObsidianColors.TextPrimary, fontSize = 12.sp),
+                    cursorBrush = SolidColor(ObsidianColors.Accent),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            TvActionButton(
+                label = "Save Custom Rules",
+                focusScale = focusScale,
+                onClick = {
+                    onSaveCustomRules(editingCustom)
+                    pasteFeedback = "Custom rules saved."
+                },
+                modifier = Modifier.width(190.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemoteControlsTab() {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
+        ControlHintRow("OK / Center", "Click at cursor position; opens TV keyboard on text fields")
+        ControlHintRow("Menu or Long-Press Back", "Toggle Floating Overlay Bar while browsing")
+        ControlHintRow("Push Cursor to Top Edge", "Summon Floating Overlay Bar when scrolled to top")
+        ControlHintRow("Back", "Exit video -> Close modal/overlay -> Web Back -> Home -> Exit")
+        ControlHintRow("Hold OK on Favorite", "Rename, reorder, or delete pinned favorite")
+    }
+}
+
+@Composable
+private fun ControlHintRow(keyLabel: String, desc: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ObsidianColors.SurfaceElevated)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = keyLabel,
+            color = ObsidianColors.Accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = desc,
+            color = ObsidianColors.TextSecondary,
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    focusScale: Float,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+        colors = obsidianSurfaceColors(
+            containerColor = ObsidianColors.SurfaceElevated,
+            focusedContainerColor = ObsidianColors.SurfaceFocused
+        ),
+        border = obsidianSurfaceBorder(radiusDp = 12)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = ObsidianColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = ObsidianColors.TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = if (checked) "ON" else "OFF",
+                color = if (checked) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text.uppercase(),
+        color = ObsidianColors.TextMuted,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 1.4.sp
+    )
+}

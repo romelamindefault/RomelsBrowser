@@ -1,0 +1,147 @@
+package com.obsidian.tvbrowser.adblock
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdblockParserAndMatcherTest {
+
+    @Test
+    fun hostsFormat_blocksExactAndSubdomains_ignoresLocalhostAndComments() {
+        val rules = """
+            # Comment line
+            127.0.0.1 localhost
+            0.0.0.0 localhost.localdomain
+            0.0.0.0 ads.example.com # inline comment
+            127.0.0.1 tracker.net
+            :: ipv6ad.example.org
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        assertTrue(snapshot.shouldBlock("https://ads.example.com/banner.js"))
+        assertTrue(snapshot.shouldBlock("https://cdn.ads.example.com/pixel.png"))
+        assertTrue(snapshot.shouldBlock("http://tracker.net/collect?v=1"))
+        assertTrue(snapshot.shouldBlock("https://ipv6ad.example.org/ad.js"))
+        assertFalse(snapshot.shouldBlock("http://localhost:8080/index.html"))
+        assertFalse(snapshot.shouldBlock("https://notads.example.com/app.js"))
+        assertFalse(snapshot.shouldBlock("https://example.com/main.js"))
+    }
+
+    @Test
+    fun abpDomainRules_matchSubdomainsAndRespectBoundaries() {
+        val rules = """
+            ! Title: Test List
+            [Adblock Plus 2.0]
+            ||doubleclick.net^
+            ||metrics.vendor.io^${'$'}third-party
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        assertTrue(snapshot.shouldBlock("https://doubleclick.net/ad.js"))
+        assertTrue(snapshot.shouldBlock("https://pubads.g.doubleclick.net/gampad/ads"))
+        assertTrue(snapshot.shouldBlock("https://metrics.vendor.io/event"))
+        assertFalse(snapshot.shouldBlock("https://mydoubleclick.net/safe.js"))
+        assertFalse(snapshot.shouldBlock("https://vendor.io/home"))
+    }
+
+    @Test
+    fun urlSubstringAndWildcardPatterns_matchProperly() {
+        val rules = """
+            /ads/banner
+            doubleclick.net/pagead
+            *adserver*
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        assertTrue(snapshot.shouldBlock("https://example.com/assets/ads/banner_300x250.jpg"))
+        assertTrue(snapshot.shouldBlock("https://stats.doubleclick.net/pagead/view"))
+        assertTrue(snapshot.shouldBlock("https://cdn.site.org/my-adserver-v2/load.js"))
+        assertFalse(snapshot.shouldBlock("https://example.com/assets/logo.png"))
+    }
+
+    @Test
+    fun exceptionRules_overrideDomainAndPatternBlocks() {
+        val rules = """
+            ||ads.example.com^
+            /ads/banner
+            @@||allowed.ads.example.com^
+            @@/ads/banner/safe
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        assertTrue(snapshot.shouldBlock("https://blocked.ads.example.com/script.js"))
+        assertFalse(snapshot.shouldBlock("https://allowed.ads.example.com/script.js"))
+        assertTrue(snapshot.shouldBlock("https://site.com/ads/banner/evil.js"))
+        assertFalse(snapshot.shouldBlock("https://site.com/ads/banner/safe/ok.js"))
+        // Page-level allowlist protects requests on that page host
+        assertFalse(
+            snapshot.shouldBlock(
+                url = "https://blocked.ads.example.com/script.js",
+                pageHost = "allowed.ads.example.com"
+            )
+        )
+    }
+
+    @Test
+    fun cosmeticSelectors_supportGlobalAndDomainScopedWithSubdomainInheritance() {
+        val rules = """
+            ##.global-ad-slot
+            example.com##.promo-banner
+            alpha.org,beta.org##.sponsored-box
+            example.com#@#.ignored-exception
+            example.com##+js(nobab)
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        val onNewsExample = snapshot.getCosmeticCss("news.example.com")
+        assertTrue(onNewsExample.contains(".promo-banner"))
+        assertTrue(onNewsExample.contains(".global-ad-slot"))
+        assertFalse(onNewsExample.contains(".sponsored-box"))
+        assertFalse(onNewsExample.contains("ignored-exception"))
+        assertFalse(onNewsExample.contains("nobab"))
+
+        val onBeta = snapshot.getCosmeticCss("beta.org")
+        assertTrue(onBeta.contains(".sponsored-box"))
+        assertTrue(onBeta.contains(".global-ad-slot"))
+        assertFalse(onBeta.contains(".promo-banner"))
+
+        val onOther = snapshot.getCosmeticCss("wikipedia.org")
+        assertTrue(onOther.contains(".global-ad-slot"))
+        assertFalse(onOther.contains(".promo-banner"))
+    }
+
+    @Test
+    fun splitPastedInput_separatesUrlsFromRawRules() {
+        val input = """
+            https://easylist.to/easylist/easylist.txt
+            ||ads.example.com^
+            http://192.168.1.5/custom-hosts.txt
+            0.0.0.0 tracker.example.org
+            ##.ad-box
+        """.trimIndent()
+
+        val (urls, rules) = AdblockRuleBuilder.splitPastedInput(input)
+
+        assertEquals(
+            listOf(
+                "https://easylist.to/easylist/easylist.txt",
+                "http://192.168.1.5/custom-hosts.txt"
+            ),
+            urls
+        )
+        assertEquals(
+            listOf(
+                "||ads.example.com^",
+                "0.0.0.0 tracker.example.org",
+                "##.ad-box"
+            ),
+            rules
+        )
+    }
+}
