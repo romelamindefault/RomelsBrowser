@@ -56,8 +56,6 @@ fun FloatingOverlayBar(
     viewMode: BrowserViewMode,
     adblockEnabled: Boolean,
     pageBlockedCount: Int,
-    hasDetectedMedia: Boolean,
-    onPlayDetectedMedia: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReloadOrStop: () -> Unit,
@@ -158,45 +156,6 @@ fun FloatingOverlayBar(
                     .widthIn(min = 220.dp)
                     .weight(1f)
             )
-
-            if (hasDetectedMedia) {
-                Surface(
-                    onClick = onPlayDetectedMedia,
-                    modifier = Modifier.height(40.dp),
-                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                    colors = obsidianSurfaceColors(
-                        containerColor = ObsidianColors.Accent.copy(alpha = 0.16f),
-                        focusedContainerColor = ObsidianColors.SurfaceFocused
-                    ),
-                    border = obsidianSurfaceBorder(
-                        focusedColor = ObsidianColors.FocusRing,
-                        defaultColor = ObsidianColors.Accent,
-                        radiusDp = 10
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = ObsidianIcons.Play,
-                            contentDescription = "Play Media in Built-In Player",
-                            tint = ObsidianColors.Accent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Play",
-                            color = ObsidianColors.Accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
 
             // Star toggle for Favorites
             OverlayIconButton(

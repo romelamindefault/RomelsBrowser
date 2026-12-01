@@ -60,13 +60,13 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildCosmeticCssScript(".ad-banner,.promo{display:none!important;}"),
             WebViewScripts.buildCosmeticCssScript(""),
             WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT,
-            WebViewScripts.buildSetAutoCatchScript(true),
-            WebViewScripts.buildSetAutoCatchScript(false),
+            WebViewScripts.buildAutoFullscreenConfigScript(true),
+            WebViewScripts.buildAutoFullscreenConfigScript(false),
             WebViewScripts.buildSetAdblockEnabledScript(true),
             WebViewScripts.buildSetAdblockEnabledScript(false),
-            WebViewScripts.PAUSE_PAGE_MEDIA_SCRIPT,
+            WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT,
             WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
-            WebViewScripts.MEDIA_CATCHER_SCRIPT,
+            WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT,
             WebViewScripts.AD_SKIP_HELPER_SCRIPT,
             WebViewScripts.SKIP_AD_NOW_SCRIPT,
             WebViewScripts.buildWebFullscreenControlScript("cycleSpeed"),
@@ -85,9 +85,9 @@ class UrlUtilsAndEs5ScriptsTest {
             assertTrue("Expected IIFE wrapper in: $js", js.contains("(function(){"))
         }
 
-        assertTrue(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("isPreviewVideo"))
-        assertTrue(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("extractVariantsJson"))
-        assertFalse(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("getElementsByTagName('script')"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT.contains("isPreviewOrAdVideo"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT.contains("findPlayerContainer"))
+        assertTrue(WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT.contains("__romelsUserExitedFs=true"))
     }
 
     @Test

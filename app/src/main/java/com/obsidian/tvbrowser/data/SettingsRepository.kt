@@ -26,8 +26,7 @@ class SettingsRepository(context: Context) {
         val viewMode = BrowserViewMode.fromKey(prefs.getString(KEY_VIEW_MODE, BrowserViewMode.DESKTOP.key))
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
         val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
-        val builtInMediaPlayer = prefs.getBoolean(KEY_BUILTIN_MEDIA_PLAYER, false)
-        val autoCatchMedia = prefs.getBoolean(KEY_AUTO_CATCH_MEDIA, false)
+        val autoFullscreenVideo = prefs.getBoolean(KEY_AUTO_FULLSCREEN_VIDEO, true)
         return BrowserSettings(
             speedMode = speed,
             webpageBoostEnabled = webpageBoost,
@@ -35,8 +34,7 @@ class SettingsRepository(context: Context) {
             viewMode = viewMode,
             adblockEnabled = adblockEnabled,
             scriptletsEnabled = scriptletsEnabled,
-            builtInMediaPlayerEnabled = builtInMediaPlayer,
-            autoCatchMediaEnabled = autoCatchMedia
+            autoFullscreenVideoEnabled = autoFullscreenVideo
         )
     }
 
@@ -74,14 +72,9 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(scriptletsEnabled = enabled)
     }
 
-    fun setBuiltInMediaPlayerEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_BUILTIN_MEDIA_PLAYER, enabled).apply()
-        _settings.value = _settings.value.copy(builtInMediaPlayerEnabled = enabled)
-    }
-
-    fun setAutoCatchMediaEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AUTO_CATCH_MEDIA, enabled).apply()
-        _settings.value = _settings.value.copy(autoCatchMediaEnabled = enabled)
+    fun setAutoFullscreenVideoEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_FULLSCREEN_VIDEO, enabled).apply()
+        _settings.value = _settings.value.copy(autoFullscreenVideoEnabled = enabled)
     }
 
     companion object {
@@ -92,7 +85,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_VIEW_MODE = "browser_view_mode"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
         private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
-        private const val KEY_BUILTIN_MEDIA_PLAYER = "external_tv_player_v2"
-        private const val KEY_AUTO_CATCH_MEDIA = "auto_catch_media"
+        private const val KEY_AUTO_FULLSCREEN_VIDEO = "auto_fullscreen_video"
     }
 }

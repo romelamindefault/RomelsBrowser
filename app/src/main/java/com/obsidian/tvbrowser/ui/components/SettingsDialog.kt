@@ -68,8 +68,7 @@ fun SettingsDialog(
     updateStatusMessage: String?,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
-    onToggleBuiltInMediaPlayer: (Boolean) -> Unit,
-    onToggleAutoCatchMedia: (Boolean) -> Unit,
+    onToggleAutoFullscreenVideo: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -206,8 +205,7 @@ fun SettingsDialog(
                     tabBarFocus = tab0Focus,
                     onSelectSpeedMode = onSelectSpeedMode,
                     onToggleWebpageBoost = onToggleWebpageBoost,
-                    onToggleBuiltInMediaPlayer = onToggleBuiltInMediaPlayer,
-                    onToggleAutoCatchMedia = onToggleAutoCatchMedia,
+                    onToggleAutoFullscreenVideo = onToggleAutoFullscreenVideo,
                     onSelectViewMode = onSelectViewMode,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onClearBrowsingData = onClearBrowsingData
@@ -285,8 +283,7 @@ private fun GeneralAndSpeedTab(
     tabBarFocus: FocusRequester,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
-    onToggleBuiltInMediaPlayer: (Boolean) -> Unit,
-    onToggleAutoCatchMedia: (Boolean) -> Unit,
+    onToggleAutoFullscreenVideo: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit
@@ -354,22 +351,12 @@ private fun GeneralAndSpeedTab(
         )
 
         ToggleRow(
-            title = "External Media3 TV Player (Optional)",
-            subtitle = "Leave OFF for smooth Brave-style in-page video playback (zero player conflicts)",
-            checked = settings.builtInMediaPlayerEnabled,
+            title = "Auto-Play & Fullscreen Videos",
+            subtitle = "Automatically plays and expands the webpage's embedded video player to fullscreen",
+            checked = settings.autoFullscreenVideoEnabled,
             focusScale = focusScale,
-            onClick = { onToggleBuiltInMediaPlayer(!settings.builtInMediaPlayerEnabled) }
+            onClick = { onToggleAutoFullscreenVideo(!settings.autoFullscreenVideoEnabled) }
         )
-
-        if (settings.builtInMediaPlayerEnabled) {
-            ToggleRow(
-                title = "Auto-Open TV Player on Play",
-                subtitle = "Automatically catch videos on play (leave OFF on sites with pre-roll ads)",
-                checked = settings.autoCatchMediaEnabled,
-                focusScale = focusScale,
-                onClick = { onToggleAutoCatchMedia(!settings.autoCatchMediaEnabled) }
-            )
-        }
 
         Column {
             SectionTitle("Website Mode")

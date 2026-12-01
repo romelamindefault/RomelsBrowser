@@ -36,6 +36,21 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     private val activeTouchTarget: View
         get() = if (fullscreenHost.visibility == View.VISIBLE) fullscreenHost else webView
 
+    var isTheaterFullscreen: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (value) {
+                    scheduleAutoHideCursor()
+                } else {
+                    cancelAutoHideCursor()
+                }
+            }
+        }
+
+    private val isInFullscreenMode: Boolean
+        get() = fullscreenHost.visibility == View.VISIBLE || isTheaterFullscreen
+
     var onTopEdgeSummon: (() -> Unit)? = null
 
     @Volatile
@@ -43,9 +58,17 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         private set
 
     private var cursorEnabled = false
+    private var cursorAutoHidden = false
     private var cursorX = 0f
     private var cursorY = 0f
     private var cursorInitialized = false
+
+    private val autoHideCursorRunnable = Runnable {
+        if (cursorEnabled && isInFullscreenMode) {
+            cursorAutoHidden = true
+            invalidate()
+        }
+    }
 
     private var dpadX = 0
     private var dpadY = 0
@@ -125,12 +148,40 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         cursorEnabled = enabled
         if (!enabled) {
             stopMovement()
-        } else if (!cursorInitialized && width > 0 && height > 0) {
-            cursorX = width * 0.5f
-            cursorY = height * 0.45f
-            cursorInitialized = true
+            cancelAutoHideCursor()
+        } else {
+            cursorAutoHidden = false
+            if (!cursorInitialized && width > 0 && height > 0) {
+                cursorX = width * 0.5f
+                cursorY = height * 0.45f
+                cursorInitialized = true
+            }
+            if (isInFullscreenMode) {
+                scheduleAutoHideCursor()
+            }
         }
         invalidate()
+    }
+
+    private fun revealAndRescheduleAutoHide() {
+        val wasHidden = cursorAutoHidden
+        cursorAutoHidden = false
+        if (wasHidden) invalidate()
+        if (isInFullscreenMode) {
+            scheduleAutoHideCursor()
+        } else {
+            cancelAutoHideCursor()
+        }
+    }
+
+    private fun scheduleAutoHideCursor() {
+        removeCallbacks(autoHideCursorRunnable)
+        postDelayed(autoHideCursorRunnable, 2500L)
+    }
+
+    private fun cancelAutoHideCursor() {
+        removeCallbacks(autoHideCursorRunnable)
+        cursorAutoHidden = false
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -154,6 +205,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
+                    revealAndRescheduleAutoHide()
                     val newDx = when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> -1
                         KeyEvent.KEYCODE_DPAD_RIGHT -> 1
@@ -199,6 +251,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    revealAndRescheduleAutoHide()
                     performCursorClick()
                 }
                 return true
@@ -222,7 +275,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         val nextX = cursorX + dx
         val nextY = cursorY + dy
 
-        val isFullscreen = fullscreenHost.visibility == View.VISIBLE
+        val isFullscreen = isInFullscreenMode
 
         // Edge horizontal scroll
         if (!isFullscreen) {
@@ -273,8 +326,8 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         val x = cursorX
         val y = cursorY
         val target = activeTouchTarget
-        val isFullscreen = target === fullscreenHost
-        if (!isFullscreen && !webView.hasFocus()) {
+        val skipImeCheck = isInFullscreenMode
+        if (target !== fullscreenHost && !webView.hasFocus()) {
             webView.requestFocus(View.FOCUS_DOWN)
         }
         val downTime = SystemClock.uptimeMillis()
@@ -292,7 +345,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             target.dispatchTouchEvent(up)
             up.recycle()
 
-            if (!isFullscreen) {
+            if (!skipImeCheck) {
                 // Verify if an editable HTML input received focus; open TV IME only if not already visible
                 postDelayed({
                     webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
@@ -311,7 +364,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (!cursorEnabled || !cursorInitialized || isImeVisible) return
+        if (!cursorEnabled || !cursorInitialized || isImeVisible || cursorAutoHidden) return
 
         canvas.drawCircle(cursorX + 1.5f * density, cursorY + 2f * density, cursorRadiusPx + 1.5f * density, shadowPaint)
         canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, fillPaint)
@@ -321,6 +374,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         stopMovement()
+        cancelAutoHideCursor()
         super.onDetachedFromWindow()
     }
 }

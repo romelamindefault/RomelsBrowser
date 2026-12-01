@@ -11,26 +11,18 @@ import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockSurrogates
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.adblock.SurrogateType
-import com.obsidian.tvbrowser.media.DetectedMedia
-import com.obsidian.tvbrowser.media.MediaStreamDetector
-import com.obsidian.tvbrowser.media.PageMediaRegistry
 import com.obsidian.tvbrowser.model.BrowserViewMode
-import java.io.ByteArrayInputStream
 
 class BrowserWebViewClient(
     private val adblockEngine: AdblockEngine,
-    private val mediaRegistry: PageMediaRegistry,
-    private val getUserAgent: () -> String,
     private val getViewMode: () -> BrowserViewMode,
     private val isAdblockEnabled: () -> Boolean,
     private val isScriptletsEnabled: () -> Boolean,
     private val isWebpageBoostEnabled: () -> Boolean,
-    private val isBuiltInPlayerEnabled: () -> Boolean,
-    private val isAutoCatchEnabled: () -> Boolean,
+    private val isAutoFullscreenVideoEnabled: () -> Boolean,
     private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
-    private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
-    private val onStreamsUpdated: (List<DetectedMedia>) -> Unit
+    private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit
 ) : WebViewClient() {
 
     @Volatile
@@ -73,19 +65,6 @@ class BrowserWebViewClient(
             )
         }
 
-        if (!isMainFrame && isBuiltInPlayerEnabled()) {
-            val detected = MediaStreamDetector.detectFromUrl(
-                url = url,
-                pageUrl = currentPageUrl,
-                pageTitle = currentPageTitle,
-                userAgent = getUserAgent()
-            )
-            if (detected != null) {
-                val updated = mediaRegistry.record(detected)
-                mainHandler.post { onStreamsUpdated(updated) }
-            }
-        }
-
         return super.shouldInterceptRequest(view, request)
     }
 
@@ -96,8 +75,6 @@ class BrowserWebViewClient(
         currentPageUrl = safeUrl
         currentPageTitle = null
         adblockEngine.resetPageBlockedCount()
-        mediaRegistry.clear()
-        onStreamsUpdated(emptyList())
         onPageStartedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -117,6 +94,11 @@ class BrowserWebViewClient(
         currentPageUrl = safeUrl
         injectViewMode(view)
         injectScriptlets(view, currentPageHost)
+        view?.evaluateJavascript(
+            WebViewScripts.buildAutoFullscreenConfigScript(isAutoFullscreenVideoEnabled()),
+            null
+        )
+        view?.evaluateJavascript(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT, null)
         onUrlUpdatedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -149,16 +131,14 @@ class BrowserWebViewClient(
                 null
             )
             view.evaluateJavascript(
-                WebViewScripts.buildSetAutoCatchScript(isAutoCatchEnabled()),
-                null
-            )
-            view.evaluateJavascript(
                 WebViewScripts.buildSetAdblockEnabledScript(isAdblockEnabled()),
                 null
             )
-            if (isBuiltInPlayerEnabled()) {
-                view.evaluateJavascript(WebViewScripts.MEDIA_CATCHER_SCRIPT, null)
-            }
+            view.evaluateJavascript(
+                WebViewScripts.buildAutoFullscreenConfigScript(isAutoFullscreenVideoEnabled()),
+                null
+            )
+            view.evaluateJavascript(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT, null)
             view.evaluateJavascript(WebViewScripts.AD_SKIP_HELPER_SCRIPT, null)
         }
 

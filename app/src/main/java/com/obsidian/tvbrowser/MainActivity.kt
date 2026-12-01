@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockRepository
+import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
 import com.obsidian.tvbrowser.ui.BrowserApp
@@ -35,9 +36,8 @@ class MainActivity : ComponentActivity() {
 
     private val backLongPressRunnable = Runnable {
         if (!controller.isHomeScreen &&
-            !controller.isVideoFullscreen &&
-            !controller.hasAnyModalOpen &&
-            controller.activeMedia == null
+            !controller.isAnyVideoFullscreen &&
+            !controller.hasAnyModalOpen
         ) {
             backLongPressTriggered = true
             controller.showOverlay = !controller.showOverlay
@@ -83,19 +83,73 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // 0. Route remote keys to the built-in Media3 player or WebView fullscreen HUD when active
-        if (controller.activeMedia != null) {
-            val handled = controller.mediaKeyHandler?.invoke(event) == true
-            if (handled) return true
-            return super.dispatchKeyEvent(event)
-        }
+        // 0. Brave-style HTML5 Fullscreen: MENU toggles HUD, BACK exits fullscreen cleanly, cursor controls native site player
+        if (controller.isAnyVideoFullscreen) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        controller.showFullscreenHud = !controller.showFullscreenHud
+                        if (controller.showFullscreenHud) controller.fullscreenHudTick++
+                    }
+                    return true
+                }
 
-        if (controller.isVideoFullscreen) {
-            val handled = controller.webFullscreenKeyHandler?.invoke(event) == true
-            if (handled) return true
-            if (controller.isFullscreenCursorMode &&
-                controller.cursorLayout?.handleKeyEvent(event) == true
-            ) {
+                KeyEvent.KEYCODE_BACK -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) return true
+                    if (event.action == KeyEvent.ACTION_UP) {
+                        if (controller.showFullscreenHud) {
+                            controller.showFullscreenHud = false
+                        } else {
+                            controller.exitVideoFullscreen()
+                        }
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY,
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        controller.cursorLayout?.webView?.evaluateJavascript(
+                            WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
+                            null
+                        )
+                        controller.showFullscreenToast("Play / Pause")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        controller.cursorLayout?.webView?.evaluateJavascript(
+                            WebViewScripts.buildWebFullscreenControlScript("seekBack"),
+                            null
+                        )
+                        controller.showFullscreenToast("-10s")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        controller.cursorLayout?.webView?.evaluateJavascript(
+                            WebViewScripts.buildWebFullscreenControlScript("seekForward"),
+                            null
+                        )
+                        controller.showFullscreenToast("+10s")
+                    }
+                    return true
+                }
+            }
+
+            if (controller.showFullscreenHud) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    controller.fullscreenHudTick++
+                }
+                return super.dispatchKeyEvent(event)
+            }
+
+            if (controller.cursorLayout?.handleKeyEvent(event) == true) {
                 return true
             }
             return super.dispatchKeyEvent(event)
@@ -144,7 +198,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 3. Hardware Media Play/Pause launches caught stream when browsing
+        // 3. Hardware Media Play/Pause controls HTML5 video when browsing
         val isBrowsingWithCursor = !controller.isHomeScreen &&
             !controller.showOverlay &&
             !controller.hasAnyModalOpen
@@ -154,11 +208,11 @@ class MainActivity : ComponentActivity() {
                 event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY)
         ) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                val stream = controller.detectedStreams.firstOrNull()
-                if (stream != null) {
-                    controller.launchMedia(stream)
-                    return true
-                }
+                controller.cursorLayout?.webView?.evaluateJavascript(
+                    WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
+                    null
+                )
+                return true
             }
         }
 
@@ -176,9 +230,8 @@ class MainActivity : ComponentActivity() {
             exitText()
             return
         }
-        val chrome = controller.webChromeClient
-        if (chrome != null && chrome.isInFullscreenVideo) {
-            chrome.onHideCustomView()
+        if (controller.isAnyVideoFullscreen) {
+            controller.exitVideoFullscreen()
             return
         }
         if (controller.closeTopModal()) {
