@@ -6,11 +6,11 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.SurfaceView
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -57,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -72,6 +75,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
@@ -91,12 +95,14 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class PlayerOptionPanel {
-    NONE,
+private enum class SettingsDrawerPage {
+    CLOSED,
+    MAIN,
     QUALITY,
     AUDIO,
     CAPTIONS,
     SPEED,
+    ASPECT,
     STREAMS
 }
 
@@ -138,11 +144,18 @@ fun NativeMediaPlayer(
 
     var hudVisible by remember { mutableStateOf(true) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
-    var activePanel by remember { mutableStateOf(PlayerOptionPanel.NONE) }
-    var focusRecoveryTick by remember { mutableIntStateOf(0) }
+    var showVolumePopover by remember { mutableStateOf(false) }
+    var drawerPage by remember { mutableStateOf(SettingsDrawerPage.CLOSED) }
+    var focusedControlHint by remember { mutableStateOf("") }
+    var transientFeedback by remember { mutableStateOf<String?>(null) }
+    var transientTick by remember { mutableIntStateOf(0) }
 
+    var scrubberFocused by remember { mutableStateOf(false) }
+
+    val seekBarFocus = remember { FocusRequester() }
     val playPauseFocus = remember { FocusRequester() }
-    val panelItemFocus = remember { FocusRequester() }
+    val volumeMuteFocus = remember { FocusRequester() }
+    val drawerFirstFocus = remember { FocusRequester() }
     val surfaceHolderRef = remember { arrayOfNulls<SurfaceView>(1) }
 
     val exoPlayer = remember(context) {
@@ -165,7 +178,6 @@ fun NativeMediaPlayer(
             .build()
     }
 
-    // Load active media item whenever stream switches
     LaunchedEffect(activeMedia.url) {
         errorMessage = null
         isBuffering = true
@@ -247,7 +259,7 @@ fun NativeMediaPlayer(
         }
     }
 
-    // Poll playback position & duration while playing
+    // Poll playback position & duration
     LaunchedEffect(exoPlayer, activeMedia.url) {
         while (true) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -260,23 +272,40 @@ fun NativeMediaPlayer(
         }
     }
 
-    // Auto-hide HUD after 4.5s while playing without an option panel open
-    LaunchedEffect(hudVisible, isPlaying, activePanel, hudInteractionTick) {
-        if (hudVisible && isPlaying && activePanel == PlayerOptionPanel.NONE && errorMessage == null) {
+    // Auto-hide HUD after 4.5s while playing without popovers/drawers open
+    LaunchedEffect(hudVisible, isPlaying, drawerPage, showVolumePopover, hudInteractionTick) {
+        if (hudVisible &&
+            isPlaying &&
+            drawerPage == SettingsDrawerPage.CLOSED &&
+            !showVolumePopover &&
+            errorMessage == null
+        ) {
             delay(4500L)
             hudVisible = false
         }
     }
 
-    // Request focus onto HUD or option panel cleanly
-    LaunchedEffect(hudVisible, activePanel, focusRecoveryTick) {
-        if (activePanel != PlayerOptionPanel.NONE) {
-            withFrameNanos { }
-            runCatching { panelItemFocus.requestFocus() }
-        } else if (hudVisible) {
-            withFrameNanos { }
-            runCatching { playPauseFocus.requestFocus() }
+    // Auto-hide transient center feedback pill
+    LaunchedEffect(transientTick) {
+        if (transientFeedback != null) {
+            delay(1300L)
+            transientFeedback = null
         }
+    }
+
+    // Manage focus smoothly across HUD, Volume popover, and Right Settings Drawer
+    LaunchedEffect(hudVisible, drawerPage, showVolumePopover) {
+        withFrameNanos { }
+        when {
+            drawerPage != SettingsDrawerPage.CLOSED -> runCatching { drawerFirstFocus.requestFocus() }
+            showVolumePopover -> runCatching { volumeMuteFocus.requestFocus() }
+            hudVisible -> runCatching { playPauseFocus.requestFocus() }
+        }
+    }
+
+    fun showTransient(msg: String) {
+        transientFeedback = msg
+        transientTick++
     }
 
     fun bumpHud() {
@@ -284,25 +313,28 @@ fun NativeMediaPlayer(
         hudInteractionTick++
     }
 
-    fun togglePlayPause() {
+    fun togglePlayPause(revealHud: Boolean = true) {
         if (exoPlayer.isPlaying) {
             exoPlayer.pause()
+            if (!revealHud) showTransient("Paused")
         } else {
             if (exoPlayer.playbackState == Player.STATE_ENDED) {
                 exoPlayer.seekTo(0L)
             }
             exoPlayer.play()
+            if (!revealHud) showTransient("Playing")
         }
-        bumpHud()
+        if (revealHud) bumpHud()
     }
 
-    fun seekRelative(deltaMs: Long) {
+    fun seekRelative(deltaMs: Long, revealHud: Boolean = true) {
         val dur = exoPlayer.duration
         val raw = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
         val target = if (dur != C.TIME_UNSET && dur > 0L) raw.coerceAtMost(dur) else raw
         exoPlayer.seekTo(target)
         positionMs = target
-        bumpHud()
+        showTransient(if (deltaMs < 0) "-10s" else "+10s")
+        if (revealHud) bumpHud()
     }
 
     fun adjustVolume(deltaSteps: Int) {
@@ -320,34 +352,47 @@ fun NativeMediaPlayer(
             exoPlayer.volume = next / 100f
             isMuted = next == 0
         }
-        bumpHud()
+        showTransient(if (isMuted) "Muted" else "Volume $volumePercent%")
+        hudInteractionTick++
     }
 
     fun toggleMute() {
         isMuted = !isMuted
         exoPlayer.volume = if (isMuted) 0f else 1f
-        bumpHud()
+        showTransient(if (isMuted) "Muted" else "Volume $volumePercent%")
+        hudInteractionTick++
     }
 
-    // Register remote key handler on MainActivity
+    // Route TV remote keys cleanly
     DisposableEffect(Unit) {
         onRegisterKeyHandler { event ->
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
-                    if (activePanel != PlayerOptionPanel.NONE) {
-                        activePanel = PlayerOptionPanel.NONE
-                        bumpHud()
-                    } else if (hudVisible && activeMedia.kind == MediaKind.VIDEO && isPlaying && errorMessage == null) {
-                        hudVisible = false
-                    } else {
-                        onClose()
+                    when {
+                        drawerPage != SettingsDrawerPage.CLOSED && drawerPage != SettingsDrawerPage.MAIN -> {
+                            drawerPage = SettingsDrawerPage.MAIN
+                        }
+                        drawerPage == SettingsDrawerPage.MAIN -> {
+                            drawerPage = SettingsDrawerPage.CLOSED
+                            bumpHud()
+                        }
+                        showVolumePopover -> {
+                            showVolumePopover = false
+                            bumpHud()
+                        }
+                        hudVisible && activeMedia.kind == MediaKind.VIDEO && isPlaying && errorMessage == null -> {
+                            hudVisible = false
+                        }
+                        else -> onClose()
                     }
                 }
                 true
             } else if (event.keyCode == KeyEvent.KEYCODE_MENU) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    if (activePanel != PlayerOptionPanel.NONE) {
-                        activePanel = PlayerOptionPanel.NONE
+                    if (drawerPage != SettingsDrawerPage.CLOSED) {
+                        drawerPage = SettingsDrawerPage.CLOSED
+                    } else if (showVolumePopover) {
+                        showVolumePopover = false
                     } else {
                         hudVisible = !hudVisible
                         if (hudVisible) hudInteractionTick++
@@ -359,28 +404,28 @@ fun NativeMediaPlayer(
                 event.keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
             ) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    togglePlayPause()
+                    togglePlayPause(revealHud = true)
                 }
                 true
             } else if (event.keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
-                if (event.action == KeyEvent.ACTION_DOWN) seekRelative(10_000L)
+                if (event.action == KeyEvent.ACTION_DOWN) seekRelative(10_000L, revealHud = hudVisible)
                 true
             } else if (event.keyCode == KeyEvent.KEYCODE_MEDIA_REWIND) {
-                if (event.action == KeyEvent.ACTION_DOWN) seekRelative(-10_000L)
+                if (event.action == KeyEvent.ACTION_DOWN) seekRelative(-10_000L, revealHud = hudVisible)
                 true
-            } else if (!hudVisible && activePanel == PlayerOptionPanel.NONE) {
+            } else if (!hudVisible && drawerPage == SettingsDrawerPage.CLOSED && !showVolumePopover) {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                            togglePlayPause()
+                            togglePlayPause(revealHud = true)
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            seekRelative(-10_000L)
+                            seekRelative(-10_000L, revealHud = false)
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            seekRelative(10_000L)
+                            seekRelative(10_000L, revealHud = false)
                             true
                         }
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -393,7 +438,6 @@ fun NativeMediaPlayer(
                     false
                 }
             } else {
-                // HUD or panel is visible: let Compose focus system handle D-pad navigation
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     hudInteractionTick++
                 }
@@ -405,7 +449,7 @@ fun NativeMediaPlayer(
         }
     }
 
-    val isVideo = activeMedia.kind == MediaKind.VIDEO && (videoWidth > 0 || videoHeight > 0 || isBuffering)
+    val isVideoVisible = activeMedia.kind == MediaKind.VIDEO && (videoWidth > 0 || videoHeight > 0 || isBuffering)
 
     Box(
         modifier = Modifier
@@ -442,48 +486,50 @@ fun NativeMediaPlayer(
             )
         }
 
-        // Audio-only centered obsidian card
-        if (activeMedia.kind == MediaKind.AUDIO || (!isVideo && !isBuffering && errorMessage == null)) {
+        // Minimal Obsidian Audio-Only Stage
+        if (activeMedia.kind == MediaKind.AUDIO || (!isVideoVisible && !isBuffering && errorMessage == null)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianColors.Bg),
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF0E1118), Color(0xFF07080B))
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 380.dp, max = 560.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(ObsidianColors.Surface)
-                        .padding(32.dp),
+                        .widthIn(min = 360.dp, max = 560.dp)
+                        .padding(bottom = 84.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(92.dp)
                             .clip(CircleShape)
-                            .background(ObsidianColors.Accent.copy(alpha = 0.16f)),
+                            .background(ObsidianColors.Accent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = ObsidianIcons.MusicNote,
                             contentDescription = null,
                             tint = ObsidianColors.Accent,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(40.dp)
                         )
                     }
                     Text(
                         text = activeMedia.title,
                         color = ObsidianColors.TextPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "${activeMedia.format.label} Audio Stream",
+                        text = "${activeMedia.format.label} Audio",
                         color = ObsidianColors.Accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -492,12 +538,12 @@ fun NativeMediaPlayer(
             }
         }
 
-        // Subtitles / Captions overlay
+        // Live Captions / Subtitles
         if (cueLines.isNotEmpty()) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = if (hudVisible) 146.dp else 44.dp, start = 48.dp, end = 48.dp)
+                    .padding(bottom = if (hudVisible) 138.dp else 44.dp, start = 56.dp, end = 56.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color.Black.copy(alpha = 0.78f))
                     .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -511,36 +557,55 @@ fun NativeMediaPlayer(
             }
         }
 
-        // Buffering or Error pill
+        // Minimal Buffering Pill
         if (isBuffering && errorMessage == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(50))
-                    .background(ObsidianColors.Surface.copy(alpha = 0.9f))
+                    .background(Color.Black.copy(alpha = 0.68f))
                     .padding(horizontal = 20.dp, vertical = 10.dp)
             ) {
                 Text(
-                    text = "Loading ${activeMedia.format.label} stream...",
-                    color = ObsidianColors.TextPrimary,
+                    text = "Buffering...",
+                    color = Color.White.copy(alpha = 0.92f),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
         }
 
+        // Transient Seek / Volume / Play-Pause Feedback Pill
+        if (transientFeedback != null && !hudVisible && !isBuffering) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 22.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = transientFeedback ?: "",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        // Clean Error Card
         if (errorMessage != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .widthIn(max = 520.dp)
+                    .widthIn(max = 500.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(ObsidianColors.Surface.copy(alpha = 0.96f))
+                    .background(ObsidianColors.Surface.copy(alpha = 0.95f))
                     .padding(24.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Playback Error",
+                        text = "Unable to Play Stream",
                         color = ObsidianColors.Danger,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
@@ -551,7 +616,7 @@ fun NativeMediaPlayer(
                         fontSize = 13.sp
                     )
                     Text(
-                        text = "Tip: If this site uses multiple streams, try Streams below or press Back to return.",
+                        text = "Open Settings (gear icon) -> Streams to try another stream, or press Back.",
                         color = ObsidianColors.TextMuted,
                         fontSize = 12.sp
                     )
@@ -559,69 +624,128 @@ fun NativeMediaPlayer(
             }
         }
 
-        // Main Player HUD
+        // YouTube-TV Style Minimal Edge-to-Edge Gradient HUD
         if (hudVisible) {
+            val isHudFocusable = drawerPage == SettingsDrawerPage.CLOSED && !showVolumePopover
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
-                    .focusProperties { canFocus = activePanel == PlayerOptionPanel.NONE }
-                    .padding(horizontal = 32.dp, vertical = 24.dp)
+                    .focusProperties { canFocus = isHudFocusable }
             ) {
-                // Top Header Bar
-                Row(
+                // Top Gradient Header
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ObsidianColors.Surface.copy(alpha = 0.92f))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeMedia.title,
-                            color = ObsidianColors.TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.76f), Color.Transparent)
+                            )
                         )
-                        val info = buildString {
-                            append(activeMedia.format.label)
-                            if (videoHeight > 0) append(" · ${videoHeight}p")
-                            if (selectedQualityLabel != "Auto") append(" ($selectedQualityLabel)")
-                            append(" · ${playbackSpeed}x")
+                        .padding(horizontal = 40.dp, vertical = 26.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeMedia.title,
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val subtitleText = buildString {
+                                append(activeMedia.format.label)
+                                if (videoHeight > 0) append(" · ${videoHeight}p")
+                                if (selectedQualityLabel != "Auto") append(" · $selectedQualityLabel")
+                                if (playbackSpeed != 1.0f) append(" · ${playbackSpeed}x")
+                            }
+                            Text(
+                                text = subtitleText,
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
                         }
-                        Text(
-                            text = info,
-                            color = ObsidianColors.Accent,
-                            fontSize = 12.sp
+
+                        Spacer(modifier = Modifier.width(16.dp))
+
+                        CircularHudIconButton(
+                            icon = ObsidianIcons.Close,
+                            contentDescription = "Close Player",
+                            size = 40.dp,
+                            iconSize = 18.dp,
+                            focusScale = focusScale,
+                            modifier = Modifier
+                                .focusProperties { down = seekBarFocus }
+                                .onFocusChanged { if (it.isFocused) focusedControlHint = "Close" },
+                            onClick = onClose
                         )
                     }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    TvActionButton(
-                        label = "Close Player",
-                        focusScale = focusScale,
-                        onClick = onClose,
-                        modifier = Modifier.width(130.dp)
-                    )
                 }
 
-                // Bottom Controls Panel
+                // Bottom Gradient Scrubber + Minimal Circular Controls
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ObsidianColors.Surface.copy(alpha = 0.94f))
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Black.copy(alpha = 0.92f)
+                                )
+                            )
+                        )
+                        .padding(start = 40.dp, end = 40.dp, top = 48.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Interactive Seek Bar (focusable: Left/Right scrubs -10s / +10s)
+                    // Time labels + Focused control label
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = formatDurationMs(positionMs),
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "/",
+                                color = Color.White.copy(alpha = 0.45f),
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = if (durationMs > 0L) formatDurationMs(durationMs) else "LIVE",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        if (focusedControlHint.isNotEmpty()) {
+                            Text(
+                                text = focusedControlHint,
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    // YouTube-style thin expanding Timeline Scrubber
                     val progressFraction = if (durationMs > 0L) {
                         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
                     } else {
@@ -633,264 +757,457 @@ fun NativeMediaPlayer(
                         0f
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = formatDurationMs(positionMs),
-                            color = ObsidianColors.TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-
-                        Surface(
-                            onClick = { togglePlayPause() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(22.dp)
-                                .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown) {
-                                        when (ev.key) {
-                                            Key.DirectionLeft -> {
-                                                seekRelative(-10_000L)
-                                                true
-                                            }
-                                            Key.DirectionRight -> {
-                                                seekRelative(10_000L)
-                                                true
-                                            }
-                                            else -> false
+                    Surface(
+                        onClick = { togglePlayPause() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .focusRequester(seekBarFocus)
+                            .focusProperties { down = playPauseFocus }
+                            .onFocusChanged {
+                                scrubberFocused = it.isFocused
+                                if (it.isFocused) focusedControlHint = "◄ / ► Seek 10s"
+                            }
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown) {
+                                    when (ev.key) {
+                                        Key.DirectionLeft -> {
+                                            seekRelative(-10_000L)
+                                            true
                                         }
-                                    } else {
-                                        false
+                                        Key.DirectionRight -> {
+                                            seekRelative(10_000L)
+                                            true
+                                        }
+                                        else -> false
                                     }
-                                },
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                            colors = obsidianSurfaceColors(
-                                containerColor = ObsidianColors.Bg,
-                                focusedContainerColor = ObsidianColors.SurfaceElevated
-                            ),
-                            border = obsidianSurfaceBorder(
-                                focusedColor = ObsidianColors.Accent,
-                                defaultColor = ObsidianColors.BorderSubtle,
-                                radiusDp = 50
-                            )
+                                } else {
+                                    false
+                                }
+                            },
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            pressedContainerColor = Color.Transparent
+                        ),
+                        border = ClickableSurfaceDefaults.border(
+                            border = Border(BorderStroke(0.dp, Color.Transparent)),
+                            focusedBorder = Border(BorderStroke(0.dp, Color.Transparent))
+                        )
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.CenterStart
                         ) {
+                            val trackHeight = if (scrubberFocused) 7.dp else 4.dp
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 6.dp),
-                                contentAlignment = Alignment.CenterStart
+                                    .fillMaxWidth()
+                                    .height(trackHeight)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.24f))
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(ObsidianColors.BorderSubtle)
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(bufferedFraction)
+                                        .background(Color.White.copy(alpha = 0.42f))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(progressFraction)
+                                        .background(
+                                            if (scrubberFocused) Color.White else ObsidianColors.AccentStrong
+                                        )
+                                )
+                            }
+
+                            if (scrubberFocused) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (progressFraction > 0.01f) {
+                                        Spacer(modifier = Modifier.weight(progressFraction.coerceAtMost(0.99f)))
+                                    }
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(bufferedFraction)
-                                            .background(ObsidianColors.TextMuted.copy(alpha = 0.45f))
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(progressFraction)
-                                            .background(ObsidianColors.AccentStrong)
-                                    )
+                                    val rem = (1f - progressFraction).coerceAtLeast(0.01f)
+                                    Spacer(modifier = Modifier.weight(rem))
                                 }
                             }
                         }
-
-                        Text(
-                            text = if (durationMs > 0L) formatDurationMs(durationMs) else "LIVE",
-                            color = ObsidianColors.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
                     }
 
-                    // Transport + Volume + Quality/Audio/CC/Speed/Aspect/Streams Row
+                    // Minimal Circular Icon Controls Row
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left: Transport controls
+                        // Left transport & volume cluster
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PlayerIconPill(
+                            CircularHudIconButton(
                                 icon = ObsidianIcons.Rewind10,
-                                label = "-10s",
+                                contentDescription = "Rewind 10 seconds",
+                                size = 42.dp,
+                                iconSize = 18.dp,
                                 focusScale = focusScale,
+                                modifier = Modifier
+                                    .focusProperties { up = seekBarFocus }
+                                    .onFocusChanged { if (it.isFocused) focusedControlHint = "Rewind 10s" },
                                 onClick = { seekRelative(-10_000L) }
                             )
-                            PlayerIconPill(
+
+                            CircularHudIconButton(
                                 icon = if (isPlaying) ObsidianIcons.Pause else ObsidianIcons.Play,
-                                label = if (isPlaying) "Pause" else "Play",
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                size = 50.dp,
+                                iconSize = 22.dp,
+                                primary = true,
                                 focusScale = focusScale,
-                                accent = true,
-                                modifier = Modifier.focusRequester(playPauseFocus),
+                                modifier = Modifier
+                                    .focusRequester(playPauseFocus)
+                                    .focusProperties { up = seekBarFocus }
+                                    .onFocusChanged {
+                                        if (it.isFocused) {
+                                            focusedControlHint = if (isPlaying) "Pause" else "Play"
+                                        }
+                                    },
                                 onClick = { togglePlayPause() }
                             )
-                            PlayerIconPill(
+
+                            CircularHudIconButton(
                                 icon = ObsidianIcons.Forward10,
-                                label = "+10s",
+                                contentDescription = "Forward 10 seconds",
+                                size = 42.dp,
+                                iconSize = 18.dp,
                                 focusScale = focusScale,
+                                modifier = Modifier
+                                    .focusProperties { up = seekBarFocus }
+                                    .onFocusChanged { if (it.isFocused) focusedControlHint = "Forward 10s" },
                                 onClick = { seekRelative(10_000L) }
                             )
 
-                            Spacer(modifier = Modifier.width(6.dp))
-
-                            PlayerTextPill(
-                                label = "Vol -",
+                            CircularHudIconButton(
+                                icon = if (isMuted || volumePercent == 0) ObsidianIcons.VolumeOff else ObsidianIcons.VolumeOn,
+                                contentDescription = "Volume",
+                                size = 42.dp,
+                                iconSize = 18.dp,
                                 focusScale = focusScale,
-                                onClick = { adjustVolume(-1) }
-                            )
-                            PlayerIconPill(
-                                icon = if (isMuted) ObsidianIcons.VolumeOff else ObsidianIcons.VolumeOn,
-                                label = if (isMuted) "Muted" else "$volumePercent%",
-                                focusScale = focusScale,
-                                onClick = { toggleMute() }
-                            )
-                            PlayerTextPill(
-                                label = "Vol +",
-                                focusScale = focusScale,
-                                onClick = { adjustVolume(1) }
+                                modifier = Modifier
+                                    .focusProperties { up = seekBarFocus }
+                                    .onFocusChanged {
+                                        if (it.isFocused) {
+                                            focusedControlHint = if (isMuted) "Volume (Muted)" else "Volume $volumePercent%"
+                                        }
+                                    },
+                                onClick = {
+                                    showVolumePopover = !showVolumePopover
+                                    hudInteractionTick++
+                                }
                             )
                         }
 
-                        // Right: Quality / Audio / CC / Speed / Aspect / Streams
+                        // Right quick toggles & settings gear cluster
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (activeMedia.kind == MediaKind.VIDEO) {
-                                PlayerIconPill(
-                                    icon = ObsidianIcons.Tune,
-                                    label = "Quality: $selectedQualityLabel",
+                            if (subtitleTracks.isNotEmpty()) {
+                                val ccActive = subtitleTracks.any { it.selected }
+                                CircularHudIconButton(
+                                    icon = ObsidianIcons.Captions,
+                                    contentDescription = "Captions",
+                                    size = 42.dp,
+                                    iconSize = 18.dp,
+                                    highlighted = ccActive,
                                     focusScale = focusScale,
-                                    onClick = { activePanel = PlayerOptionPanel.QUALITY }
+                                    modifier = Modifier
+                                        .focusProperties { up = seekBarFocus }
+                                        .onFocusChanged {
+                                            if (it.isFocused) {
+                                                focusedControlHint = if (ccActive) "Captions (ON)" else "Captions (OFF)"
+                                            }
+                                        },
+                                    onClick = { drawerPage = SettingsDrawerPage.CAPTIONS }
                                 )
-                                PlayerIconPill(
+                            }
+
+                            if (activeMedia.kind == MediaKind.VIDEO) {
+                                CircularHudIconButton(
                                     icon = ObsidianIcons.AspectRatio,
-                                    label = resizeMode.label,
+                                    contentDescription = "Aspect Ratio",
+                                    size = 42.dp,
+                                    iconSize = 18.dp,
                                     focusScale = focusScale,
+                                    modifier = Modifier
+                                        .focusProperties { up = seekBarFocus }
+                                        .onFocusChanged {
+                                            if (it.isFocused) focusedControlHint = "Aspect: ${resizeMode.label}"
+                                        },
                                     onClick = {
                                         val next = VideoResizeMode.entries[
                                             (resizeMode.ordinal + 1) % VideoResizeMode.entries.size
                                         ]
                                         resizeMode = next
+                                        focusedControlHint = "Aspect: ${next.label}"
                                         bumpHud()
                                     }
                                 )
                             }
-                            if (audioTracks.size > 1) {
-                                PlayerTextPill(
-                                    label = "Audio",
-                                    focusScale = focusScale,
-                                    onClick = { activePanel = PlayerOptionPanel.AUDIO }
-                                )
-                            }
-                            if (subtitleTracks.isNotEmpty()) {
-                                PlayerIconPill(
-                                    icon = ObsidianIcons.Captions,
-                                    label = "CC",
-                                    focusScale = focusScale,
-                                    onClick = { activePanel = PlayerOptionPanel.CAPTIONS }
-                                )
-                            }
-                            PlayerTextPill(
-                                label = "${playbackSpeed}x",
+
+                            CircularHudIconButton(
+                                icon = ObsidianIcons.Settings,
+                                contentDescription = "Player Settings",
+                                size = 42.dp,
+                                iconSize = 18.dp,
                                 focusScale = focusScale,
-                                onClick = { activePanel = PlayerOptionPanel.SPEED }
+                                modifier = Modifier
+                                    .focusProperties { up = seekBarFocus }
+                                    .onFocusChanged { if (it.isFocused) focusedControlHint = "Settings" },
+                                onClick = { drawerPage = SettingsDrawerPage.MAIN }
                             )
-                            if (availableStreams.size > 1) {
-                                PlayerTextPill(
-                                    label = "Streams (${availableStreams.size})",
-                                    focusScale = focusScale,
-                                    onClick = { activePanel = PlayerOptionPanel.STREAMS }
-                                )
-                            }
                         }
                     }
                 }
             }
         }
 
-        // Sub-panels for Quality / Audio / Captions / Speed / Streams
-        if (activePanel != PlayerOptionPanel.NONE) {
+        // Sleek Inline Volume Popover (YouTube style, above bottom-left controls)
+        if (showVolumePopover) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 40.dp, bottom = 92.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xEB0C0E13))
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TvActionButton(
+                        label = "-",
+                        focusScale = focusScale,
+                        onClick = { adjustVolume(-1) },
+                        modifier = Modifier.width(42.dp)
+                    )
+                    CircularHudIconButton(
+                        icon = if (isMuted || volumePercent == 0) ObsidianIcons.VolumeOff else ObsidianIcons.VolumeOn,
+                        contentDescription = "Mute",
+                        size = 40.dp,
+                        iconSize = 18.dp,
+                        highlighted = isMuted,
+                        focusScale = focusScale,
+                        modifier = Modifier.focusRequester(volumeMuteFocus),
+                        onClick = { toggleMute() }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(100.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.2f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(if (isMuted) 0f else (volumePercent / 100f).coerceIn(0f, 1f))
+                                .background(ObsidianColors.AccentStrong)
+                        )
+                    }
+                    Text(
+                        text = if (isMuted) "Muted" else "$volumePercent%",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(44.dp)
+                    )
+                    TvActionButton(
+                        label = "+",
+                        focusScale = focusScale,
+                        onClick = { adjustVolume(1) },
+                        modifier = Modifier.width(42.dp)
+                    )
+                    TvActionButton(
+                        label = "Done",
+                        focusScale = focusScale,
+                        onClick = {
+                            showVolumePopover = false
+                            bumpHud()
+                        },
+                        modifier = Modifier.width(64.dp),
+                        accent = true
+                    )
+                }
+            }
+        }
+
+        // Right-Docked Translucent YouTube-TV Settings Drawer
+        if (drawerPage != SettingsDrawerPage.CLOSED) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianColors.OverlayScrim),
-                contentAlignment = Alignment.Center
+                    .background(Color.Black.copy(alpha = 0.30f)),
+                contentAlignment = Alignment.CenterEnd
             ) {
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 360.dp, max = 520.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(ObsidianColors.Surface)
-                        .padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .width(350.dp)
+                        .fillMaxHeight()
+                        .background(Color(0xEB0C0E13))
+                        .padding(horizontal = 22.dp, vertical = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    val panelTitle = when (activePanel) {
-                        PlayerOptionPanel.QUALITY -> "Video Quality"
-                        PlayerOptionPanel.AUDIO -> "Audio Track"
-                        PlayerOptionPanel.CAPTIONS -> "Subtitles / Captions"
-                        PlayerOptionPanel.SPEED -> "Playback Speed"
-                        PlayerOptionPanel.STREAMS -> "Detected Page Streams"
-                        PlayerOptionPanel.NONE -> ""
+                    val drawerTitle = when (drawerPage) {
+                        SettingsDrawerPage.MAIN -> "Player Settings"
+                        SettingsDrawerPage.QUALITY -> "Quality"
+                        SettingsDrawerPage.AUDIO -> "Audio Track"
+                        SettingsDrawerPage.CAPTIONS -> "Captions"
+                        SettingsDrawerPage.SPEED -> "Playback Speed"
+                        SettingsDrawerPage.ASPECT -> "Aspect Ratio"
+                        SettingsDrawerPage.STREAMS -> "Streams"
+                        SettingsDrawerPage.CLOSED -> ""
                     }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = panelTitle,
-                            color = ObsidianColors.TextPrimary,
+                            text = drawerTitle,
+                            color = Color.White,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        TvActionButton(
-                            label = "Back",
+                        CircularHudIconButton(
+                            icon = if (drawerPage == SettingsDrawerPage.MAIN) ObsidianIcons.Close else ObsidianIcons.Back,
+                            contentDescription = "Back",
+                            size = 36.dp,
+                            iconSize = 16.dp,
                             focusScale = focusScale,
                             onClick = {
-                                activePanel = PlayerOptionPanel.NONE
-                                bumpHud()
-                            },
-                            modifier = Modifier.width(90.dp)
+                                if (drawerPage == SettingsDrawerPage.MAIN) {
+                                    drawerPage = SettingsDrawerPage.CLOSED
+                                    bumpHud()
+                                } else {
+                                    drawerPage = SettingsDrawerPage.MAIN
+                                }
+                            }
                         )
                     }
 
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.height(270.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
                     ) {
-                        when (activePanel) {
-                            PlayerOptionPanel.QUALITY -> {
+                        when (drawerPage) {
+                            SettingsDrawerPage.MAIN -> {
+                                if (activeMedia.kind == MediaKind.VIDEO) {
+                                    item {
+                                        DrawerMenuRow(
+                                            label = "Quality",
+                                            value = selectedQualityLabel,
+                                            focusScale = focusScale,
+                                            modifier = Modifier.focusRequester(drawerFirstFocus),
+                                            onClick = { drawerPage = SettingsDrawerPage.QUALITY }
+                                        )
+                                    }
+                                    item {
+                                        DrawerMenuRow(
+                                            label = "Playback Speed",
+                                            value = if (playbackSpeed == 1.0f) "Normal" else "${playbackSpeed}x",
+                                            focusScale = focusScale,
+                                            onClick = { drawerPage = SettingsDrawerPage.SPEED }
+                                        )
+                                    }
+                                    item {
+                                        DrawerMenuRow(
+                                            label = "Aspect Ratio",
+                                            value = resizeMode.label,
+                                            focusScale = focusScale,
+                                            onClick = { drawerPage = SettingsDrawerPage.ASPECT }
+                                        )
+                                    }
+                                } else {
+                                    item {
+                                        DrawerMenuRow(
+                                            label = "Playback Speed",
+                                            value = if (playbackSpeed == 1.0f) "Normal" else "${playbackSpeed}x",
+                                            focusScale = focusScale,
+                                            modifier = Modifier.focusRequester(drawerFirstFocus),
+                                            onClick = { drawerPage = SettingsDrawerPage.SPEED }
+                                        )
+                                    }
+                                }
+
+                                if (audioTracks.size > 1) {
+                                    val activeAudio = audioTracks.firstOrNull { it.selected }?.label ?: "Default"
+                                    item {
+                                        DrawerMenuRow(
+                                            label = "Audio Track",
+                                            value = activeAudio,
+                                            focusScale = focusScale,
+                                            onClick = { drawerPage = SettingsDrawerPage.AUDIO }
+                                        )
+                                    }
+                                }
+
+                                if (subtitleTracks.isNotEmpty()) {
+                                    val activeSub = subtitleTracks.firstOrNull { it.selected }?.label ?: "Off"
+                                    item {
+                                        DrawerMenuRow(
+                                            label = "Captions",
+                                            value = activeSub,
+                                            focusScale = focusScale,
+                                            onClick = { drawerPage = SettingsDrawerPage.CAPTIONS }
+                                        )
+                                    }
+                                }
+
+                                if (availableStreams.size > 1) {
+                                    item {
+                                        DrawerMenuRow(
+                                            label = "Streams",
+                                            value = "${availableStreams.size} found",
+                                            focusScale = focusScale,
+                                            onClick = { drawerPage = SettingsDrawerPage.STREAMS }
+                                        )
+                                    }
+                                }
+                            }
+
+                            SettingsDrawerPage.QUALITY -> {
                                 item {
                                     OptionChoiceRow(
                                         label = "Auto (Adaptive)",
                                         selected = selectedQualityLabel == "Auto",
                                         focusScale = focusScale,
-                                        modifier = Modifier.focusRequester(panelItemFocus),
+                                        modifier = Modifier.focusRequester(drawerFirstFocus),
                                         onClick = {
                                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                                 .buildUpon()
                                                 .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                                                 .build()
                                             selectedQualityLabel = "Auto"
-                                            activePanel = PlayerOptionPanel.NONE
+                                            drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
@@ -912,20 +1229,20 @@ fun NativeMediaPlayer(
                                                     .build()
                                                 selectedQualityLabel = q.label
                                             }
-                                            activePanel = PlayerOptionPanel.NONE
+                                            drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
                                 }
                             }
 
-                            PlayerOptionPanel.AUDIO -> {
+                            SettingsDrawerPage.AUDIO -> {
                                 itemsIndexed(audioTracks) { idx, track ->
                                     OptionChoiceRow(
                                         label = track.label,
                                         selected = track.selected,
                                         focusScale = focusScale,
-                                        modifier = if (idx == 0) Modifier.focusRequester(panelItemFocus) else Modifier,
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier,
                                         onClick = {
                                             val groups = exoPlayer.currentTracks.groups
                                             if (track.groupIndex in groups.indices) {
@@ -937,26 +1254,26 @@ fun NativeMediaPlayer(
                                                     )
                                                     .build()
                                             }
-                                            activePanel = PlayerOptionPanel.NONE
+                                            drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
                                 }
                             }
 
-                            PlayerOptionPanel.CAPTIONS -> {
+                            SettingsDrawerPage.CAPTIONS -> {
                                 item {
                                     OptionChoiceRow(
                                         label = "Off",
                                         selected = subtitleTracks.none { it.selected },
                                         focusScale = focusScale,
-                                        modifier = Modifier.focusRequester(panelItemFocus),
+                                        modifier = Modifier.focusRequester(drawerFirstFocus),
                                         onClick = {
                                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                                 .buildUpon()
                                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                                                 .build()
-                                            activePanel = PlayerOptionPanel.NONE
+                                            drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
@@ -978,48 +1295,64 @@ fun NativeMediaPlayer(
                                                     )
                                                     .build()
                                             }
-                                            activePanel = PlayerOptionPanel.NONE
+                                            drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
                                 }
                             }
 
-                            PlayerOptionPanel.SPEED -> {
+                            SettingsDrawerPage.SPEED -> {
                                 val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
                                 itemsIndexed(speeds) { idx, spd ->
                                     OptionChoiceRow(
-                                        label = "${spd}x",
+                                        label = if (spd == 1.0f) "Normal (1.0x)" else "${spd}x",
                                         selected = playbackSpeed == spd,
                                         focusScale = focusScale,
-                                        modifier = if (idx == 0) Modifier.focusRequester(panelItemFocus) else Modifier,
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier,
                                         onClick = {
                                             playbackSpeed = spd
                                             exoPlayer.setPlaybackSpeed(spd)
-                                            activePanel = PlayerOptionPanel.NONE
+                                            drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
                                 }
                             }
 
-                            PlayerOptionPanel.STREAMS -> {
+                            SettingsDrawerPage.ASPECT -> {
+                                itemsIndexed(VideoResizeMode.entries) { idx, mode ->
+                                    OptionChoiceRow(
+                                        label = mode.label,
+                                        selected = resizeMode == mode,
+                                        focusScale = focusScale,
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier,
+                                        onClick = {
+                                            resizeMode = mode
+                                            drawerPage = SettingsDrawerPage.CLOSED
+                                            bumpHud()
+                                        }
+                                    )
+                                }
+                            }
+
+                            SettingsDrawerPage.STREAMS -> {
                                 itemsIndexed(availableStreams) { idx, stream ->
                                     OptionChoiceRow(
-                                        label = "${stream.format.label} · ${stream.url.substringAfter("://").take(46)}",
+                                        label = "${stream.format.label} · ${stream.url.substringAfter("://").take(38)}",
                                         selected = stream.url == activeMedia.url,
                                         focusScale = focusScale,
-                                        modifier = if (idx == 0) Modifier.focusRequester(panelItemFocus) else Modifier,
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier,
                                         onClick = {
                                             activeMedia = stream
-                                            activePanel = PlayerOptionPanel.NONE
+                                            drawerPage = SettingsDrawerPage.CLOSED
                                             bumpHud()
                                         }
                                     )
                                 }
                             }
 
-                            PlayerOptionPanel.NONE -> Unit
+                            SettingsDrawerPage.CLOSED -> Unit
                         }
                     }
                 }
@@ -1119,12 +1452,12 @@ fun WebFullscreenFallbackHud(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(ObsidianColors.Surface.copy(alpha = 0.9f))
+                    .background(Color.Black.copy(alpha = 0.78f))
                     .padding(horizontal = 18.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = lastHintText,
-                    color = ObsidianColors.TextPrimary,
+                    color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -1134,80 +1467,115 @@ fun WebFullscreenFallbackHud(
 }
 
 @Composable
-private fun PlayerIconPill(
+private fun CircularHudIconButton(
     icon: ImageVector,
-    label: String,
+    contentDescription: String,
+    size: Dp,
+    iconSize: Dp,
     focusScale: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accent: Boolean = false
+    primary: Boolean = false,
+    highlighted: Boolean = false
 ) {
+    val bg = when {
+        primary -> Color.White.copy(alpha = 0.22f)
+        highlighted -> ObsidianColors.Accent.copy(alpha = 0.22f)
+        else -> Color.White.copy(alpha = 0.10f)
+    }
+    val focusedBg = when {
+        primary -> Color.White
+        else -> Color.White.copy(alpha = 0.24f)
+    }
+    val iconTint = when {
+        highlighted -> ObsidianColors.Accent
+        else -> Color.White
+    }
+    val focusedIconTint = if (primary) Color.Black else Color.White
+
     Surface(
         onClick = onClick,
-        modifier = modifier.height(38.dp),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-        colors = obsidianSurfaceColors(
-            containerColor = if (accent) ObsidianColors.Accent.copy(alpha = 0.18f) else ObsidianColors.SurfaceElevated,
-            focusedContainerColor = ObsidianColors.SurfaceFocused
+        modifier = modifier.size(size),
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = if (focusScale > 1f) 1.08f else 1.0f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = bg,
+            focusedContainerColor = focusedBg,
+            pressedContainerColor = focusedBg,
+            contentColor = iconTint,
+            focusedContentColor = focusedIconTint,
+            pressedContentColor = focusedIconTint
         ),
-        border = obsidianSurfaceBorder(
-            focusedColor = ObsidianColors.FocusRing,
-            defaultColor = if (accent) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
-            radiusDp = 10
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(0.dp, Color.Transparent), shape = CircleShape),
+            focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = CircleShape)
         )
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
-                contentDescription = label,
-                tint = if (accent) ObsidianColors.Accent else ObsidianColors.TextPrimary,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                color = if (accent) ObsidianColors.Accent else ObsidianColors.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1
+                contentDescription = contentDescription,
+                modifier = Modifier.size(iconSize)
             )
         }
     }
 }
 
 @Composable
-private fun PlayerTextPill(
+private fun DrawerMenuRow(
     label: String,
+    value: String,
     focusScale: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(38.dp),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        modifier = modifier.fillMaxWidth(),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
-            containerColor = ObsidianColors.SurfaceElevated,
-            focusedContainerColor = ObsidianColors.SurfaceFocused
+            containerColor = Color.White.copy(alpha = 0.06f),
+            focusedContainerColor = Color.White.copy(alpha = 0.16f)
         ),
-        border = obsidianSurfaceBorder(radiusDp = 10)
+        border = obsidianSurfaceBorder(
+            focusedColor = Color.White,
+            defaultColor = Color.Transparent,
+            radiusDp = 12
+        )
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 11.dp),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = label,
-                color = ObsidianColors.TextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = value,
+                    color = ObsidianColors.Accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = ObsidianIcons.Forward,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }
@@ -1223,28 +1591,28 @@ private fun OptionChoiceRow(
     Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
-            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.16f) else ObsidianColors.SurfaceElevated,
-            focusedContainerColor = ObsidianColors.SurfaceFocused
+            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+            focusedContainerColor = Color.White.copy(alpha = 0.16f)
         ),
         border = obsidianSurfaceBorder(
-            focusedColor = ObsidianColors.FocusRing,
-            defaultColor = if (selected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
-            radiusDp = 10
+            focusedColor = Color.White,
+            defaultColor = if (selected) ObsidianColors.Accent else Color.Transparent,
+            radiusDp = 12
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = label,
-                color = if (selected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                color = if (selected) ObsidianColors.Accent else Color.White,
                 fontSize = 13.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
@@ -1252,11 +1620,11 @@ private fun OptionChoiceRow(
                 modifier = Modifier.weight(1f)
             )
             if (selected) {
-                Text(
-                    text = "ACTIVE",
-                    color = ObsidianColors.Accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(ObsidianColors.Accent)
                 )
             }
         }

@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +85,7 @@ fun SettingsDialog(
     val tab0Focus = remember { FocusRequester() }
     val tab1Focus = remember { FocusRequester() }
     val tab2Focus = remember { FocusRequester() }
+    val contentFirstFocus = remember { FocusRequester() }
 
     LaunchedEffect(isActive, focusRecoveryTick) {
         if (isActive) {
@@ -94,6 +97,10 @@ fun SettingsDialog(
             }
             runCatching { target.requestFocus() }
         }
+    }
+
+    val tabDownModifier = Modifier.focusProperties {
+        down = if (activeTab == 2) FocusRequester.Cancel else contentFirstFocus
     }
 
     Box(
@@ -122,25 +129,33 @@ fun SettingsDialog(
                         label = "Speed & General",
                         selected = activeTab == 0,
                         focusScale = focusScale,
-                        modifier = Modifier.focusRequester(tab0Focus)
+                        modifier = Modifier
+                            .focusRequester(tab0Focus)
+                            .then(tabDownModifier)
                     ) { activeTab = 0 }
                     TabPill(
                         label = "Adblocker",
                         selected = activeTab == 1,
                         focusScale = focusScale,
-                        modifier = Modifier.focusRequester(tab1Focus)
+                        modifier = Modifier
+                            .focusRequester(tab1Focus)
+                            .then(tabDownModifier)
                     ) { activeTab = 1 }
                     TabPill(
                         label = "Remote Controls",
                         selected = activeTab == 2,
                         focusScale = focusScale,
-                        modifier = Modifier.focusRequester(tab2Focus)
+                        modifier = Modifier
+                            .focusRequester(tab2Focus)
+                            .then(tabDownModifier)
                     ) { activeTab = 2 }
                 }
 
                 Surface(
                     onClick = onDismiss,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .then(tabDownModifier),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                     colors = obsidianSurfaceColors(),
@@ -163,6 +178,8 @@ fun SettingsDialog(
                 0 -> GeneralAndSpeedTab(
                     settings = settings,
                     focusScale = focusScale,
+                    firstItemFocus = contentFirstFocus,
+                    tabBarFocus = tab0Focus,
                     onSelectSpeedMode = onSelectSpeedMode,
                     onToggleWebpageBoost = onToggleWebpageBoost,
                     onToggleBuiltInMediaPlayer = onToggleBuiltInMediaPlayer,
@@ -179,6 +196,8 @@ fun SettingsDialog(
                     isUpdating = isUpdatingLists,
                     updateStatusMessage = updateStatusMessage,
                     focusScale = focusScale,
+                    firstItemFocus = contentFirstFocus,
+                    tabBarFocus = tab1Focus,
                     onToggleAdblock = onToggleAdblock,
                     onUpdateAllLists = onUpdateAllLists,
                     onToggleList = onToggleList,
@@ -232,6 +251,8 @@ private fun TabPill(
 private fun GeneralAndSpeedTab(
     settings: BrowserSettings,
     focusScale: Float,
+    firstItemFocus: FocusRequester,
+    tabBarFocus: FocusRequester,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
     onToggleBuiltInMediaPlayer: (Boolean) -> Unit,
@@ -240,22 +261,27 @@ private fun GeneralAndSpeedTab(
 ) {
     var clearedNotice by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
     ) {
-        item {
+        Column {
             SectionTitle("Built-In Speed Mode (Animation Scale)")
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SpeedMode.entries.forEach { mode ->
+                SpeedMode.entries.forEachIndexed { index, mode ->
                     val selected = settings.speedMode == mode
                     Surface(
                         onClick = { onSelectSpeedMode(mode) },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
+                            .focusProperties { up = tabBarFocus },
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
                         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                         colors = obsidianSurfaceColors(
@@ -287,27 +313,23 @@ private fun GeneralAndSpeedTab(
             }
         }
 
-        item {
-            ToggleRow(
-                title = "In-Page Webpage Boost",
-                subtitle = "Injects lightweight ES5 CSS to eliminate webpage transition & smooth-scroll lag",
-                checked = settings.webpageBoostEnabled,
-                focusScale = focusScale,
-                onClick = { onToggleWebpageBoost(!settings.webpageBoostEnabled) }
-            )
-        }
+        ToggleRow(
+            title = "In-Page Webpage Boost",
+            subtitle = "Injects lightweight ES5 CSS to eliminate webpage transition & smooth-scroll lag",
+            checked = settings.webpageBoostEnabled,
+            focusScale = focusScale,
+            onClick = { onToggleWebpageBoost(!settings.webpageBoostEnabled) }
+        )
 
-        item {
-            ToggleRow(
-                title = "Built-In Video & Audio Player",
-                subtitle = "Automatically catches webpage videos & audio in our D-pad native player",
-                checked = settings.builtInMediaPlayerEnabled,
-                focusScale = focusScale,
-                onClick = { onToggleBuiltInMediaPlayer(!settings.builtInMediaPlayerEnabled) }
-            )
-        }
+        ToggleRow(
+            title = "Built-In Video & Audio Player",
+            subtitle = "Automatically catches webpage videos & audio in our D-pad native player",
+            checked = settings.builtInMediaPlayerEnabled,
+            focusScale = focusScale,
+            onClick = { onToggleBuiltInMediaPlayer(!settings.builtInMediaPlayerEnabled) }
+        )
 
-        item {
+        Column {
             SectionTitle("Default Search Engine")
             Spacer(modifier = Modifier.height(8.dp))
             Row(
@@ -344,36 +366,34 @@ private fun GeneralAndSpeedTab(
             }
         }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Browsing Data",
-                        color = ObsidianColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (clearedNotice) "Cache, cookies & history cleared" else "Clear WebView cache, cookies & history",
-                        color = if (clearedNotice) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
-                        fontSize = 12.sp
-                    )
-                }
-                TvActionButton(
-                    label = "Clear Now",
-                    focusScale = focusScale,
-                    onClick = {
-                        onClearBrowsingData()
-                        clearedNotice = true
-                    },
-                    modifier = Modifier.width(130.dp),
-                    danger = true
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "Browsing Data",
+                    color = ObsidianColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (clearedNotice) "Cache, cookies & history cleared" else "Clear WebView cache, cookies & history",
+                    color = if (clearedNotice) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
+                    fontSize = 12.sp
                 )
             }
+            TvActionButton(
+                label = "Clear Now",
+                focusScale = focusScale,
+                onClick = {
+                    onClearBrowsingData()
+                    clearedNotice = true
+                },
+                modifier = Modifier.width(130.dp),
+                danger = true
+            )
         }
     }
 }
@@ -388,6 +408,8 @@ private fun AdblockerTab(
     isUpdating: Boolean,
     updateStatusMessage: String?,
     focusScale: Float,
+    firstItemFocus: FocusRequester,
+    tabBarFocus: FocusRequester,
     onToggleAdblock: (Boolean) -> Unit,
     onUpdateAllLists: () -> Unit,
     onToggleList: (String) -> Unit,
@@ -411,6 +433,9 @@ private fun AdblockerTab(
                 subtitle = "${stats.domainRuleCount} domains · ${stats.patternRuleCount} patterns · ${stats.cosmeticSelectorCount} selectors · $totalBlockedSession blocked this session",
                 checked = adblockEnabled,
                 focusScale = focusScale,
+                modifier = Modifier
+                    .focusRequester(firstItemFocus)
+                    .focusProperties { up = tabBarFocus },
                 onClick = { onToggleAdblock(!adblockEnabled) }
             )
         }
@@ -642,10 +667,12 @@ private fun ToggleRow(
     subtitle: String,
     checked: Boolean,
     focusScale: Float,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
