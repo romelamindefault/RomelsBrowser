@@ -6,7 +6,8 @@ import android.webkit.JavascriptInterface
 
 class WebVideoHostBridge(
     private val onTheaterFullscreenChangedCallback: (Boolean) -> Unit,
-    private val onExitVideoFullscreenCallback: () -> Unit
+    private val onExitVideoFullscreenCallback: () -> Unit,
+    private val onVideoPlaybackStateChangedCallback: (Boolean) -> Unit
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -21,6 +22,13 @@ class WebVideoHostBridge(
     fun onExitVideoFullscreen() {
         mainHandler.post {
             onExitVideoFullscreenCallback()
+        }
+    }
+
+    @JavascriptInterface
+    fun onVideoPlaybackStateChanged(paused: Boolean) {
+        mainHandler.post {
+            onVideoPlaybackStateChangedCallback(paused)
         }
     }
 }

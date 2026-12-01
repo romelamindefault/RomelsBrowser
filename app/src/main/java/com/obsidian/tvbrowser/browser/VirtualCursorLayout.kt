@@ -42,17 +42,63 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     var isTheaterFullscreen: Boolean = false
         set(value) {
             if (field != value) {
+                val wasFullscreen = isInFullscreenMode
                 field = value
-                if (value) {
-                    scheduleAutoHideCursor()
-                } else {
-                    cancelAutoHideCursor()
-                }
+                onFullscreenModeChanged(wasFullscreen)
+            }
+        }
+
+    var isNativeVideoFullscreen: Boolean = false
+        set(value) {
+            if (field != value) {
+                val wasFullscreen = isInFullscreenMode
+                field = value
+                onFullscreenModeChanged(wasFullscreen)
             }
         }
 
     private val isInFullscreenMode: Boolean
-        get() = fullscreenHost.visibility == View.VISIBLE || isTheaterFullscreen
+        get() = fullscreenHost.visibility == View.VISIBLE || isTheaterFullscreen || isNativeVideoFullscreen
+
+    private var fullscreenCursorActive: Boolean = false
+
+    var isFullscreenVideoPaused: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (isInFullscreenMode) {
+                    if (value) {
+                        fullscreenCursorActive = true
+                        if (cursorAutoHidden) {
+                            cursorAutoHidden = false
+                            invalidate()
+                        }
+                        scheduleAutoHideCursor()
+                    } else {
+                        if (!isMoving) {
+                            fullscreenCursorActive = false
+                        }
+                        scheduleAutoHideCursor()
+                    }
+                }
+            }
+        }
+
+    private fun onFullscreenModeChanged(wasFullscreen: Boolean) {
+        val nowFullscreen = isInFullscreenMode
+        if (!wasFullscreen && nowFullscreen) {
+            fullscreenCursorActive = false
+            isFullscreenVideoPaused = false
+            scheduleAutoHideCursor()
+        } else if (wasFullscreen && !nowFullscreen) {
+            fullscreenCursorActive = false
+            isFullscreenVideoPaused = false
+            cancelAutoHideCursor()
+        }
+    }
+
+    fun shouldSeekWithDpadHorizontal(): Boolean =
+        isInFullscreenMode && !fullscreenCursorActive && !isFullscreenVideoPaused
 
     var onTopEdgeSummon: (() -> Unit)? = null
 
@@ -69,6 +115,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     private val autoHideCursorRunnable = Runnable {
         if (cursorEnabled && isInFullscreenMode) {
             cursorAutoHidden = true
+            fullscreenCursorActive = false
             invalidate()
         }
     }
@@ -245,6 +292,12 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (isInFullscreenMode &&
+                        (event.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                            event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)
+                    ) {
+                        fullscreenCursorActive = true
+                    }
                     revealAndRescheduleAutoHide()
                     val newDx = when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> -1

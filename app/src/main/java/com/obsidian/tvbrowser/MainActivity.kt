@@ -149,6 +149,20 @@ class MainActivity : ComponentActivity() {
                 return super.dispatchKeyEvent(event)
             }
 
+            if ((event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) &&
+                controller.cursorLayout?.shouldSeekWithDpadHorizontal() == true
+            ) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val isForward = event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                    controller.cursorLayout?.webView?.evaluateJavascript(
+                        WebViewScripts.buildWebFullscreenControlScript(if (isForward) "seekForward" else "seekBack"),
+                        null
+                    )
+                    controller.showFullscreenToast(if (isForward) "+10s" else "-10s")
+                }
+                return true
+            }
+
             if (controller.cursorLayout?.handleKeyEvent(event) == true) {
                 return true
             }

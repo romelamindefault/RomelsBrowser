@@ -745,6 +745,7 @@ private fun RemoteControlsTab() {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
         ControlHintRow("OK / Center", "Click at cursor; single tap video to Play/Pause")
         ControlHintRow("Double-Tap OK on Video", "Toggle fullscreen video ON / OFF")
+        ControlHintRow("Fullscreen Left / Right", "Seek -10s / +10s while playing (Up/Down or Pause for mouse)")
         ControlHintRow("Menu or Long-Press Back", "Toggle Floating Overlay Bar while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Floating Overlay Bar when scrolled to top")
         ControlHintRow("Back", "Exit video -> Close modal/overlay -> Web Back -> Home -> Exit")

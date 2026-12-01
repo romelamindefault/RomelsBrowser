@@ -260,9 +260,11 @@ fun BrowserApp(
         showVirtualCursor,
         allowWebViewFocus,
         controller.isHomeScreen,
-        controller.isTheaterFullscreen
+        controller.isTheaterFullscreen,
+        controller.isVideoFullscreen
     ) {
         controller.cursorLayout?.isTheaterFullscreen = controller.isTheaterFullscreen
+        controller.cursorLayout?.isNativeVideoFullscreen = controller.isVideoFullscreen
         controller.cursorLayout?.setCursorEnabled(showVirtualCursor)
         controller.cursorLayout?.let { cl ->
             syncCursorLayoutFocus(cl, controller.isHomeScreen, allowWebViewFocus)
@@ -391,6 +393,9 @@ fun BrowserApp(
                         },
                         onExitVideoFullscreenCallback = {
                             controller.exitVideoFullscreen()
+                        },
+                        onVideoPlaybackStateChangedCallback = { paused ->
+                            controller.cursorLayout?.isFullscreenVideoPaused = paused
                         }
                     )
 
@@ -459,6 +464,7 @@ fun BrowserApp(
                 update = {
                     controller.cursorLayout?.let { cl ->
                         cl.isTheaterFullscreen = controller.isTheaterFullscreen
+                        cl.isNativeVideoFullscreen = controller.isVideoFullscreen
                         syncCursorLayoutFocus(cl, controller.isHomeScreen, allowWebViewFocus)
                     }
                 }

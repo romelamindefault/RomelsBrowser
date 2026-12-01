@@ -91,6 +91,10 @@ class UrlUtilsAndEs5ScriptsTest {
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("toggleVideoFullscreen"))
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("revealPlayerControls"))
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsNotifyVideoActivity"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("findInitialPlayButton"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("startVideoOrPlayButton"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsVideoControl"))
+        assertTrue(WebViewScripts.buildWebFullscreenControlScript("seekForward").contains("__romelsVideoControl"))
         assertFalse(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsAutoFs"))
         assertTrue(ScriptletEngine.buildDocumentStartScript(false, false, BrowserViewMode.DESKTOP).contains("__romelsVideoTouchInstalled"))
     }
