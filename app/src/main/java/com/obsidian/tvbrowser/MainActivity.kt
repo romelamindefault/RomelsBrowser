@@ -34,7 +34,11 @@ class MainActivity : ComponentActivity() {
     private var lastExitBackMs = 0L
 
     private val backLongPressRunnable = Runnable {
-        if (!controller.isHomeScreen && !controller.isVideoFullscreen && !controller.hasAnyModalOpen) {
+        if (!controller.isHomeScreen &&
+            !controller.isVideoFullscreen &&
+            !controller.hasAnyModalOpen &&
+            controller.activeMedia == null
+        ) {
             backLongPressTriggered = true
             controller.showOverlay = !controller.showOverlay
         }
@@ -79,10 +83,23 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // 0. Route remote keys to the built-in Media3 player or WebView fullscreen HUD when active
+        if (controller.activeMedia != null) {
+            val handled = controller.mediaKeyHandler?.invoke(event) == true
+            if (handled) return true
+            return super.dispatchKeyEvent(event)
+        }
+
+        if (controller.isVideoFullscreen) {
+            val handled = controller.webFullscreenKeyHandler?.invoke(event) == true
+            if (handled) return true
+            return super.dispatchKeyEvent(event)
+        }
+
         // 1. MENU key toggles Floating Overlay Bar while browsing
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                if (!controller.isHomeScreen && !controller.isVideoFullscreen) {
+                if (!controller.isHomeScreen) {
                     if (controller.hasAnyModalOpen) {
                         controller.closeTopModal()
                     } else {
@@ -98,7 +115,7 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_DOWN) {
                 if (event.repeatCount == 0) {
                     backLongPressTriggered = false
-                    if (!controller.isHomeScreen && !controller.isVideoFullscreen && !controller.hasAnyModalOpen) {
+                    if (!controller.isHomeScreen && !controller.hasAnyModalOpen) {
                         mainHandler.postDelayed(backLongPressRunnable, LONG_PRESS_BACK_MS)
                     }
                 }
@@ -114,12 +131,25 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 3. Route D-pad & Center/Enter to virtual cursor when browsing cleanly
+        // 3. Hardware Media Play/Pause launches caught stream when browsing
         val isBrowsingWithCursor = !controller.isHomeScreen &&
             !controller.showOverlay &&
-            !controller.hasAnyModalOpen &&
-            !controller.isVideoFullscreen
+            !controller.hasAnyModalOpen
 
+        if (isBrowsingWithCursor &&
+            (event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val stream = controller.detectedStreams.firstOrNull()
+                if (stream != null) {
+                    controller.launchMedia(stream)
+                    return true
+                }
+            }
+        }
+
+        // 4. Route D-pad & Center/Enter to virtual cursor when browsing cleanly
         if (isBrowsingWithCursor) {
             val handled = controller.cursorLayout?.handleKeyEvent(event) == true
             if (handled) return true

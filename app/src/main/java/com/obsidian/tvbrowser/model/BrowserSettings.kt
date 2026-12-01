@@ -29,5 +29,6 @@ data class BrowserSettings(
     val speedMode: SpeedMode = SpeedMode.INSTANT,
     val webpageBoostEnabled: Boolean = true,
     val searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO,
-    val adblockEnabled: Boolean = true
+    val adblockEnabled: Boolean = true,
+    val builtInMediaPlayerEnabled: Boolean = true
 )

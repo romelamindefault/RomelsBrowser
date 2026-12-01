@@ -54,7 +54,12 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildSpeedBoostScript(false),
             WebViewScripts.buildCosmeticCssScript(".ad-banner,.promo{display:none!important;}"),
             WebViewScripts.buildCosmeticCssScript(""),
-            WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT
+            WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT,
+            WebViewScripts.buildSetAutoCatchScript(true),
+            WebViewScripts.buildSetAutoCatchScript(false),
+            WebViewScripts.PAUSE_PAGE_MEDIA_SCRIPT,
+            WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
+            WebViewScripts.MEDIA_CATCHER_SCRIPT
         )
 
         for (js in scripts) {

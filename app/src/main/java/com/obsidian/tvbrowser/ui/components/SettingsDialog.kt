@@ -64,6 +64,7 @@ fun SettingsDialog(
     updateStatusMessage: String?,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
+    onToggleBuiltInMediaPlayer: (Boolean) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
     onToggleAdblock: (Boolean) -> Unit,
@@ -164,6 +165,7 @@ fun SettingsDialog(
                     focusScale = focusScale,
                     onSelectSpeedMode = onSelectSpeedMode,
                     onToggleWebpageBoost = onToggleWebpageBoost,
+                    onToggleBuiltInMediaPlayer = onToggleBuiltInMediaPlayer,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onClearBrowsingData = onClearBrowsingData
                 )
@@ -232,6 +234,7 @@ private fun GeneralAndSpeedTab(
     focusScale: Float,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
+    onToggleBuiltInMediaPlayer: (Boolean) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit
 ) {
@@ -291,6 +294,16 @@ private fun GeneralAndSpeedTab(
                 checked = settings.webpageBoostEnabled,
                 focusScale = focusScale,
                 onClick = { onToggleWebpageBoost(!settings.webpageBoostEnabled) }
+            )
+        }
+
+        item {
+            ToggleRow(
+                title = "Built-In Video & Audio Player",
+                subtitle = "Automatically catches webpage videos & audio in our D-pad native player",
+                checked = settings.builtInMediaPlayerEnabled,
+                focusScale = focusScale,
+                onClick = { onToggleBuiltInMediaPlayer(!settings.builtInMediaPlayerEnabled) }
             )
         }
 

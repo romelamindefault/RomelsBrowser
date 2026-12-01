@@ -4,3 +4,9 @@
     public static int d(...);
     public static int i(...);
 }
+
+# Keep JS bridge methods invoked by WebView
+-keepattributes *Annotation*
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -1,24 +1,41 @@
 package com.obsidian.tvbrowser.browser
 
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.obsidian.tvbrowser.adblock.AdblockEngine
+import com.obsidian.tvbrowser.media.DetectedMedia
+import com.obsidian.tvbrowser.media.MediaStreamDetector
+import com.obsidian.tvbrowser.media.PageMediaRegistry
 import java.io.ByteArrayInputStream
 
 class BrowserWebViewClient(
     private val adblockEngine: AdblockEngine,
+    private val mediaRegistry: PageMediaRegistry,
+    private val userAgent: String,
     private val isAdblockEnabled: () -> Boolean,
     private val isWebpageBoostEnabled: () -> Boolean,
+    private val isBuiltInPlayerEnabled: () -> Boolean,
     private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
-    private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit
+    private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    private val onStreamsUpdated: (List<DetectedMedia>) -> Unit
 ) : WebViewClient() {
 
     @Volatile
     var currentPageHost: String? = null
+
+    @Volatile
+    var currentPageUrl: String? = null
+
+    @Volatile
+    var currentPageTitle: String? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val url = request?.url?.toString() ?: return false
@@ -35,6 +52,7 @@ class BrowserWebViewClient(
         val isMainFrame = request.isForMainFrame
         if (isMainFrame) {
             currentPageHost = UrlUtils.extractHost(url)
+            currentPageUrl = url
         }
         val blocked = adblockEngine.shouldBlockRequest(
             url = url,
@@ -49,6 +67,20 @@ class BrowserWebViewClient(
                 ByteArrayInputStream(ByteArray(0))
             )
         }
+
+        if (!isMainFrame) {
+            val detected = MediaStreamDetector.detectFromUrl(
+                url = url,
+                pageUrl = currentPageUrl,
+                pageTitle = currentPageTitle,
+                userAgent = userAgent
+            )
+            if (detected != null) {
+                val updated = mediaRegistry.record(detected)
+                mainHandler.post { onStreamsUpdated(updated) }
+            }
+        }
+
         return super.shouldInterceptRequest(view, request)
     }
 
@@ -56,7 +88,11 @@ class BrowserWebViewClient(
         super.onPageStarted(view, url, favicon)
         val safeUrl = url ?: return
         currentPageHost = UrlUtils.extractHost(safeUrl)
+        currentPageUrl = safeUrl
+        currentPageTitle = null
         adblockEngine.resetPageBlockedCount()
+        mediaRegistry.clear()
+        onStreamsUpdated(emptyList())
         onPageStartedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -71,6 +107,7 @@ class BrowserWebViewClient(
         super.doUpdateVisitedHistory(view, url, isReload)
         val safeUrl = url ?: return
         currentPageHost = UrlUtils.extractHost(safeUrl)
+        currentPageUrl = safeUrl
         onUrlUpdatedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -83,6 +120,8 @@ class BrowserWebViewClient(
         val safeUrl = url ?: ""
         val host = UrlUtils.extractHost(safeUrl)
         currentPageHost = host
+        currentPageUrl = safeUrl
+        currentPageTitle = view?.title
 
         if (view != null) {
             view.evaluateJavascript(
@@ -98,6 +137,11 @@ class BrowserWebViewClient(
                 WebViewScripts.buildCosmeticCssScript(cosmeticCss),
                 null
             )
+            view.evaluateJavascript(
+                WebViewScripts.buildSetAutoCatchScript(isBuiltInPlayerEnabled()),
+                null
+            )
+            view.evaluateJavascript(WebViewScripts.MEDIA_CATCHER_SCRIPT, null)
         }
 
         onPageFinishedCallback(

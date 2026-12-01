@@ -1,10 +1,13 @@
 package com.obsidian.tvbrowser.ui
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.graphics.Color
 import android.os.Build
+import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebStorage
@@ -12,11 +15,16 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,37 +37,52 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockRepository
 import com.obsidian.tvbrowser.browser.BrowserWebChromeClient
 import com.obsidian.tvbrowser.browser.BrowserWebViewClient
+import com.obsidian.tvbrowser.browser.MediaJsBridge
 import com.obsidian.tvbrowser.browser.UrlUtils
 import com.obsidian.tvbrowser.browser.VirtualCursorLayout
 import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
+import com.obsidian.tvbrowser.media.DetectedMedia
+import com.obsidian.tvbrowser.media.PageMediaRegistry
 import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
 import com.obsidian.tvbrowser.ui.components.HomeScreen
+import com.obsidian.tvbrowser.ui.components.NativeMediaPlayer
 import com.obsidian.tvbrowser.ui.components.QrImportDialog
 import com.obsidian.tvbrowser.ui.components.SettingsDialog
+import com.obsidian.tvbrowser.ui.components.WebFullscreenFallbackHud
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
+import com.obsidian.tvbrowser.ui.theme.ObsidianIcons
 import com.obsidian.tvbrowser.ui.theme.ObsidianTheme
 import com.obsidian.tvbrowser.ui.theme.speedEnter
 import com.obsidian.tvbrowser.ui.theme.speedExit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val TV_USER_AGENT =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 class BrowserController {
     var cursorLayout: VirtualCursorLayout? = null
@@ -75,14 +98,31 @@ class BrowserController {
     var editingFavorite by mutableStateOf<Favorite?>(null)
     var isVideoFullscreen by mutableStateOf(false)
 
+    var activeMedia by mutableStateOf<DetectedMedia?>(null)
+    var detectedStreams by mutableStateOf<List<DetectedMedia>>(emptyList())
+    var mediaKeyHandler: ((AndroidKeyEvent) -> Boolean)? = null
+    var webFullscreenKeyHandler: ((AndroidKeyEvent) -> Boolean)? = null
+
     var activeTextExitCallback: (() -> Unit)? = null
     var focusRecoveryTick by mutableIntStateOf(0)
 
     val hasAnyModalOpen: Boolean
         get() = showQrModal || showAddFavorite || editingFavorite != null || showSettings || showFavoritesModal
 
+    fun launchMedia(media: DetectedMedia) {
+        cursorLayout?.webView?.evaluateJavascript(WebViewScripts.PAUSE_PAGE_MEDIA_SCRIPT, null)
+        showOverlay = false
+        showFavoritesModal = false
+        showSettings = false
+        activeMedia = media
+    }
+
     fun closeTopModal(): Boolean {
         return when {
+            activeMedia != null -> {
+                activeMedia = null
+                true
+            }
             showQrModal -> {
                 showQrModal = false
                 true
@@ -115,6 +155,7 @@ fun BrowserApp(
     pendingExternalUrl: String?,
     onExternalUrlConsumed: () -> Unit
 ) {
+    val context = LocalContext.current
     val settings by settingsRepo.settings.collectAsState()
     val favorites by favoritesRepo.favorites.collectAsState()
     val filterLists by adblockRepo.lists.collectAsState()
@@ -124,6 +165,7 @@ fun BrowserApp(
     val totalBlockedSession by adblockEngine.totalBlockedCount.collectAsState()
 
     val scope = rememberCoroutineScope()
+    val mediaRegistry = remember { PageMediaRegistry() }
 
     var currentUrl by remember { mutableStateOf("") }
     var currentTitle by remember { mutableStateOf("") }
@@ -137,8 +179,10 @@ fun BrowserApp(
 
     var latestAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
     var latestWebpageBoost by remember { mutableStateOf(settings.webpageBoostEnabled) }
+    var latestBuiltInMediaPlayer by remember { mutableStateOf(settings.builtInMediaPlayerEnabled) }
     latestAdblockEnabled = settings.adblockEnabled
     latestWebpageBoost = settings.webpageBoostEnabled
+    latestBuiltInMediaPlayer = settings.builtInMediaPlayerEnabled
 
     var rootHasFocus by remember { mutableStateOf(false) }
 
@@ -150,6 +194,7 @@ fun BrowserApp(
         controller.showAddFavorite = false
         controller.editingFavorite = null
         controller.showSettings = false
+        controller.activeMedia = null
         controller.cursorLayout?.webView?.loadUrl(target)
     }
 
@@ -160,15 +205,30 @@ fun BrowserApp(
         }
     }
 
+    // Keep screen on during native player or HTML5 fullscreen video playback
+    LaunchedEffect(controller.activeMedia, controller.isVideoFullscreen) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        if (controller.activeMedia != null || controller.isVideoFullscreen) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     val allowWebViewFocus = !controller.isHomeScreen &&
         !controller.showOverlay &&
         !controller.hasAnyModalOpen &&
-        !controller.isVideoFullscreen
+        !controller.isVideoFullscreen &&
+        controller.activeMedia == null
 
-    LaunchedEffect(allowWebViewFocus, controller.isHomeScreen) {
+    LaunchedEffect(allowWebViewFocus, controller.isHomeScreen, controller.activeMedia) {
         controller.cursorLayout?.setCursorEnabled(allowWebViewFocus)
         controller.cursorLayout?.let { cl ->
-            cl.visibility = if (controller.isHomeScreen) View.INVISIBLE else View.VISIBLE
+            cl.visibility = if (controller.isHomeScreen || controller.activeMedia != null) {
+                View.INVISIBLE
+            } else {
+                View.VISIBLE
+            }
             cl.descendantFocusability = if (allowWebViewFocus) {
                 ViewGroup.FOCUS_AFTER_DESCENDANTS
             } else {
@@ -182,7 +242,7 @@ fun BrowserApp(
         }
     }
 
-    // Re-apply webpage boost / cosmetic CSS immediately when toggled in Settings/Overlay
+    // Re-apply webpage boost / cosmetic CSS / media auto-catch when toggled in Settings/Overlay
     LaunchedEffect(settings.webpageBoostEnabled) {
         if (!controller.isHomeScreen) {
             controller.cursorLayout?.webView?.evaluateJavascript(
@@ -203,18 +263,29 @@ fun BrowserApp(
         }
     }
 
+    LaunchedEffect(settings.builtInMediaPlayerEnabled) {
+        controller.cursorLayout?.webView?.evaluateJavascript(
+            WebViewScripts.buildSetAutoCatchScript(settings.builtInMediaPlayerEnabled),
+            null
+        )
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             controller.cursorLayout?.webView?.destroy()
         }
     }
 
-    val isHomeActive = controller.isHomeScreen && !controller.hasAnyModalOpen
-    val isOverlayActive = !controller.isHomeScreen && controller.showOverlay && !controller.hasAnyModalOpen
+    val isHomeActive = controller.isHomeScreen && !controller.hasAnyModalOpen && controller.activeMedia == null
+    val isOverlayActive = !controller.isHomeScreen &&
+        controller.showOverlay &&
+        !controller.hasAnyModalOpen &&
+        controller.activeMedia == null
     val isFavoritesModalActive = controller.showFavoritesModal &&
         !controller.showAddFavorite &&
-        controller.editingFavorite == null
-    val isSettingsActive = controller.showSettings && !controller.showQrModal
+        controller.editingFavorite == null &&
+        controller.activeMedia == null
+    val isSettingsActive = controller.showSettings && !controller.showQrModal && controller.activeMedia == null
 
     ObsidianTheme(speedMode = settings.speedMode) {
         Box(
@@ -251,21 +322,41 @@ fun BrowserApp(
 
                     val cursorLayout = VirtualCursorLayout(ctx).apply {
                         onTopEdgeSummon = {
-                            if (!controller.isHomeScreen && !controller.hasAnyModalOpen) {
+                            if (!controller.isHomeScreen &&
+                                !controller.hasAnyModalOpen &&
+                                controller.activeMedia == null
+                            ) {
                                 controller.showOverlay = true
                             }
                         }
                     }
 
+                    val jsBridge = MediaJsBridge(
+                        mediaRegistry = mediaRegistry,
+                        userAgent = TV_USER_AGENT,
+                        getPageUrl = { currentUrl.ifBlank { null } },
+                        isAutoCatchEnabled = { latestBuiltInMediaPlayer },
+                        onStreamsUpdated = { streams -> controller.detectedStreams = streams },
+                        onLaunchPlayer = { media ->
+                            if (!controller.isHomeScreen) {
+                                controller.launchMedia(media)
+                            }
+                        }
+                    )
+
                     val webClient = BrowserWebViewClient(
                         adblockEngine = adblockEngine,
+                        mediaRegistry = mediaRegistry,
+                        userAgent = TV_USER_AGENT,
                         isAdblockEnabled = { latestAdblockEnabled },
                         isWebpageBoostEnabled = { latestWebpageBoost },
+                        isBuiltInPlayerEnabled = { latestBuiltInMediaPlayer },
                         onPageStartedCallback = { url, back, fwd ->
                             currentUrl = url
                             canGoBack = back
                             canGoForward = fwd
                             isLoading = true
+                            jsBridge.resetLaunchThrottle()
                         },
                         onPageFinishedCallback = { url, title, back, fwd ->
                             currentUrl = url
@@ -278,7 +369,8 @@ fun BrowserApp(
                             currentUrl = url
                             canGoBack = back
                             canGoForward = fwd
-                        }
+                        },
+                        onStreamsUpdated = { streams -> controller.detectedStreams = streams }
                     )
 
                     val chromeClient = BrowserWebChromeClient(
@@ -288,10 +380,23 @@ fun BrowserApp(
                             if (p >= 100) isLoading = false
                         },
                         onTitleReceivedCallback = { t -> currentTitle = t },
-                        onFullscreenChanged = { full -> controller.isVideoFullscreen = full }
+                        onFullscreenChanged = { full ->
+                            if (full && latestBuiltInMediaPlayer && controller.activeMedia == null) {
+                                val caught = mediaRegistry.bestVideoStream()
+                                if (caught != null) {
+                                    controller.isVideoFullscreen = false
+                                    cursorLayout.post {
+                                        controller.webChromeClient?.onHideCustomView()
+                                        controller.launchMedia(caught)
+                                    }
+                                    return@BrowserWebChromeClient
+                                }
+                            }
+                            controller.isVideoFullscreen = full
+                        }
                     )
 
-                    configureWebView(cursorLayout.webView, webClient, chromeClient)
+                    configureWebView(cursorLayout.webView, webClient, chromeClient, jsBridge)
                     controller.cursorLayout = cursorLayout
                     controller.webChromeClient = chromeClient
 
@@ -314,7 +419,11 @@ fun BrowserApp(
                 },
                 update = {
                     controller.cursorLayout?.let { cl ->
-                        cl.visibility = if (controller.isHomeScreen) View.INVISIBLE else View.VISIBLE
+                        cl.visibility = if (controller.isHomeScreen || controller.activeMedia != null) {
+                            View.INVISIBLE
+                        } else {
+                            View.VISIBLE
+                        }
                         cl.descendantFocusability = if (allowWebViewFocus) {
                             ViewGroup.FOCUS_AFTER_DESCENDANTS
                         } else {
@@ -330,7 +439,11 @@ fun BrowserApp(
             )
 
             // Thin 2dp top loading progress hairline while browsing
-            if (!controller.isHomeScreen && isLoading && loadProgress in 1..99) {
+            if (!controller.isHomeScreen &&
+                controller.activeMedia == null &&
+                isLoading &&
+                loadProgress in 1..99
+            ) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -343,6 +456,33 @@ fun BrowserApp(
                             .fillMaxHeight()
                             .fillMaxWidth(loadProgress / 100f)
                             .background(ObsidianColors.AccentStrong)
+                    )
+                }
+            }
+
+            // Subtle non-intrusive media badge when a webpage stream is detected
+            if (allowWebViewFocus && controller.detectedStreams.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 22.dp, bottom = 18.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(ObsidianColors.Surface.copy(alpha = 0.88f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = ObsidianIcons.Play,
+                        contentDescription = null,
+                        tint = ObsidianColors.Accent,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "Media ready · Menu → Play",
+                        color = ObsidianColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -373,7 +513,10 @@ fun BrowserApp(
 
             // Floating Overlay Bar (Menu / Long-press Back / Top-edge cursor)
             AnimatedVisibility(
-                visible = !controller.isHomeScreen && controller.showOverlay && !controller.hasAnyModalOpen,
+                visible = !controller.isHomeScreen &&
+                    controller.showOverlay &&
+                    !controller.hasAnyModalOpen &&
+                    controller.activeMedia == null,
                 enter = speedEnter(settings.speedMode),
                 exit = speedExit(settings.speedMode)
             ) {
@@ -387,6 +530,10 @@ fun BrowserApp(
                     isFavorite = favoritesRepo.isFavorite(currentUrl),
                     adblockEnabled = settings.adblockEnabled,
                     pageBlockedCount = pageBlockedCount,
+                    hasDetectedMedia = controller.detectedStreams.isNotEmpty(),
+                    onPlayDetectedMedia = {
+                        controller.detectedStreams.firstOrNull()?.let { controller.launchMedia(it) }
+                    },
                     onBack = {
                         controller.cursorLayout?.webView?.let { wv ->
                             if (wv.canGoBack()) wv.goBack()
@@ -454,6 +601,7 @@ fun BrowserApp(
                     updateStatusMessage = updateStatusMessage,
                     onSelectSpeedMode = { settingsRepo.setSpeedMode(it) },
                     onToggleWebpageBoost = { settingsRepo.setWebpageBoostEnabled(it) },
+                    onToggleBuiltInMediaPlayer = { settingsRepo.setBuiltInMediaPlayerEnabled(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {
                         controller.cursorLayout?.webView?.apply {
@@ -510,7 +658,7 @@ fun BrowserApp(
                 )
             }
 
-            // Add / Edit Favorite Modal (rendered above FavoritesPickerDialog)
+            // Add / Edit Favorite Modal
             if (controller.showAddFavorite || controller.editingFavorite != null) {
                 val targetFav = controller.editingFavorite
                 AddEditFavoriteDialog(
@@ -534,7 +682,7 @@ fun BrowserApp(
                 )
             }
 
-            // Phone QR Import Modal (rendered above SettingsDialog)
+            // Phone QR Import Modal
             if (controller.showQrModal) {
                 QrImportDialog(
                     focusRecoveryTick = controller.focusRecoveryTick,
@@ -549,6 +697,30 @@ fun BrowserApp(
                     onDismiss = { controller.showQrModal = false }
                 )
             }
+
+            // Fallback D-Pad HUD when encrypted/DRM HTML5 video stays in WebView fullscreen
+            if (controller.isVideoFullscreen && controller.activeMedia == null) {
+                WebFullscreenFallbackHud(
+                    onAction = { action ->
+                        controller.cursorLayout?.webView?.evaluateJavascript(
+                            WebViewScripts.buildWebFullscreenControlScript(action),
+                            null
+                        )
+                    },
+                    onExitFullscreen = { controller.webChromeClient?.onHideCustomView() },
+                    onRegisterKeyHandler = { handler -> controller.webFullscreenKeyHandler = handler }
+                )
+            }
+
+            // Unified Built-In Media3 Video & Audio Player
+            controller.activeMedia?.let { media ->
+                NativeMediaPlayer(
+                    initialMedia = media,
+                    availableStreams = controller.detectedStreams,
+                    onRegisterKeyHandler = { handler -> controller.mediaKeyHandler = handler },
+                    onClose = { controller.activeMedia = null }
+                )
+            }
         }
     }
 }
@@ -557,11 +729,13 @@ fun BrowserApp(
 private fun configureWebView(
     webView: WebView,
     webClient: BrowserWebViewClient,
-    chromeClient: BrowserWebChromeClient
+    chromeClient: BrowserWebChromeClient,
+    mediaJsBridge: MediaJsBridge
 ) {
     webView.setBackgroundColor(Color.parseColor("#090A0D"))
     webView.webViewClient = webClient
     webView.webChromeClient = chromeClient
+    webView.addJavascriptInterface(mediaJsBridge, "__romelsMediaBridge")
 
     webView.settings.apply {
         javaScriptEnabled = true
@@ -579,7 +753,6 @@ private fun configureWebView(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             safeBrowsingEnabled = false
         }
-        // Desktop-class Linux/Chrome UA so TVs get full web layouts rather than cramped mobile views
-        userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        userAgentString = TV_USER_AGENT
     }
 }
