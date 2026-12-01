@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,7 +78,7 @@ fun FloatingOverlayBar(
     LaunchedEffect(isActive, focusRecoveryTick) {
         if (isActive) {
             withFrameNanos { }
-            runCatching { initialFocus.requestFocus() }
+            runCatching { urlFocus.requestFocus() }
         }
     }
 
@@ -149,7 +151,9 @@ fun FloatingOverlayBar(
                         onDismiss()
                     }
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .widthIn(min = 220.dp)
+                    .weight(1f)
             )
 
             if (hasDetectedMedia) {
@@ -170,7 +174,7 @@ fun FloatingOverlayBar(
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxHeight()
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -216,7 +220,7 @@ fun FloatingOverlayBar(
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxHeight()
                         .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

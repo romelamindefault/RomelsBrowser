@@ -11,8 +11,8 @@ android {
         applicationId = "com.romelsbrowser.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 10003
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.3"
     }
 
     val ksPath = System.getenv("KEYSTORE_FILE")

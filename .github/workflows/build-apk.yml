@@ -42,8 +42,26 @@ jobs:
             echo "file=" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Compute version code & name
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+            IFS='.' read -r MAJ MIN PAT _ <<< "$VER"
+            MAJ=${MAJ//[^0-9]/}; MIN=${MIN//[^0-9]/}; PAT=${PAT//[^0-9]/}
+            CODE=$(( ${MAJ:-1}*10000 + ${MIN:-0}*100 + ${PAT:-0} ))
+            echo "code=$CODE" >> "$GITHUB_OUTPUT"
+            echo "name=$VER" >> "$GITHUB_OUTPUT"
+          else
+            CODE=$(( 10000 + ${GITHUB_RUN_NUMBER:-1} ))
+            echo "code=$CODE" >> "$GITHUB_OUTPUT"
+            echo "name=1.0.3-ci.${GITHUB_RUN_NUMBER:-1}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run unit tests & build release APK
         env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.name }}
           KEYSTORE_FILE: ${{ steps.keystore.outputs.file }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}

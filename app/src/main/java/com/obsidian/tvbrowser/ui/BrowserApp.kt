@@ -224,21 +224,7 @@ fun BrowserApp(
     LaunchedEffect(allowWebViewFocus, controller.isHomeScreen, controller.activeMedia) {
         controller.cursorLayout?.setCursorEnabled(allowWebViewFocus)
         controller.cursorLayout?.let { cl ->
-            cl.visibility = if (controller.isHomeScreen || controller.activeMedia != null) {
-                View.INVISIBLE
-            } else {
-                View.VISIBLE
-            }
-            cl.descendantFocusability = if (allowWebViewFocus) {
-                ViewGroup.FOCUS_AFTER_DESCENDANTS
-            } else {
-                ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            }
-            cl.webView.isFocusable = allowWebViewFocus
-            cl.webView.isFocusableInTouchMode = allowWebViewFocus
-            if (!allowWebViewFocus && cl.webView.hasFocus()) {
-                cl.webView.clearFocus()
-            }
+            syncCursorLayoutFocus(cl, controller.isHomeScreen || controller.activeMedia != null, allowWebViewFocus)
         }
     }
 
@@ -419,21 +405,7 @@ fun BrowserApp(
                 },
                 update = {
                     controller.cursorLayout?.let { cl ->
-                        cl.visibility = if (controller.isHomeScreen || controller.activeMedia != null) {
-                            View.INVISIBLE
-                        } else {
-                            View.VISIBLE
-                        }
-                        cl.descendantFocusability = if (allowWebViewFocus) {
-                            ViewGroup.FOCUS_AFTER_DESCENDANTS
-                        } else {
-                            ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                        }
-                        cl.webView.isFocusable = allowWebViewFocus
-                        cl.webView.isFocusableInTouchMode = allowWebViewFocus
-                        if (!allowWebViewFocus && cl.webView.hasFocus()) {
-                            cl.webView.clearFocus()
-                        }
+                        syncCursorLayoutFocus(cl, controller.isHomeScreen || controller.activeMedia != null, allowWebViewFocus)
                     }
                 }
             )
@@ -722,6 +694,34 @@ fun BrowserApp(
                 )
             }
         }
+    }
+}
+
+private fun syncCursorLayoutFocus(
+    cl: VirtualCursorLayout,
+    hideLayout: Boolean,
+    allowWebViewFocus: Boolean
+) {
+    val targetVis = if (hideLayout) View.INVISIBLE else View.VISIBLE
+    if (cl.visibility != targetVis) {
+        cl.visibility = targetVis
+    }
+    val targetDesc = if (allowWebViewFocus) {
+        ViewGroup.FOCUS_AFTER_DESCENDANTS
+    } else {
+        ViewGroup.FOCUS_BLOCK_DESCENDANTS
+    }
+    if (cl.descendantFocusability != targetDesc) {
+        cl.descendantFocusability = targetDesc
+    }
+    if (cl.webView.isFocusable != allowWebViewFocus) {
+        cl.webView.isFocusable = allowWebViewFocus
+    }
+    if (cl.webView.isFocusableInTouchMode != allowWebViewFocus) {
+        cl.webView.isFocusableInTouchMode = allowWebViewFocus
+    }
+    if (!allowWebViewFocus && cl.webView.hasFocus()) {
+        cl.webView.clearFocus()
     }
 }
 

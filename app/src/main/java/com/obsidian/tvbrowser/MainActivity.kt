@@ -112,6 +112,14 @@ class MainActivity : ComponentActivity() {
 
         // 2. BACK key: long-press toggles overlay while browsing; short-press walks priority stack
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            // Let the system dismiss an active WebView on-screen keyboard first
+            if (controller.cursorLayout?.isImeVisible == true &&
+                !controller.isHomeScreen &&
+                !controller.showOverlay &&
+                !controller.hasAnyModalOpen
+            ) {
+                return super.dispatchKeyEvent(event)
+            }
             if (event.action == KeyEvent.ACTION_DOWN) {
                 if (event.repeatCount == 0) {
                     backLongPressTriggered = false
@@ -149,8 +157,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 4. Route D-pad & Center/Enter to virtual cursor when browsing cleanly
-        if (isBrowsingWithCursor) {
+        // 4. Route D-pad & Center/Enter to virtual cursor when browsing cleanly (yield while IME is open)
+        if (isBrowsingWithCursor && controller.cursorLayout?.isImeVisible != true) {
             val handled = controller.cursorLayout?.handleKeyEvent(event) == true
             if (handled) return true
         }

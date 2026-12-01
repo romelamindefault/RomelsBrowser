@@ -12,6 +12,8 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import kotlin.math.min
 
 /**
@@ -27,6 +29,10 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     }
 
     var onTopEdgeSummon: (() -> Unit)? = null
+
+    @Volatile
+    var isImeVisible: Boolean = false
+        private set
 
     private var cursorEnabled = false
     private var cursorX = 0f
@@ -91,6 +97,15 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             webView,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
+        ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+            val imeOpen = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (isImeVisible != imeOpen) {
+                isImeVisible = imeOpen
+                if (imeOpen) stopMovement()
+                invalidate()
+            }
+            ViewCompat.onApplyWindowInsets(view, insets)
+        }
     }
 
     fun setCursorEnabled(enabled: Boolean) {
@@ -119,7 +134,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     }
 
     fun handleKeyEvent(event: KeyEvent): Boolean {
-        if (!cursorEnabled) return false
+        if (!cursorEnabled || isImeVisible) return false
 
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP,
@@ -241,34 +256,42 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     private fun performCursorClick() {
         val x = cursorX
         val y = cursorY
+        if (!webView.hasFocus()) {
+            webView.requestFocus(View.FOCUS_DOWN)
+        }
         val downTime = SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0).apply {
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
-        val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, x, y, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
-        }
-        webView.requestFocus(View.FOCUS_DOWN)
         webView.dispatchTouchEvent(down)
-        webView.dispatchTouchEvent(up)
         down.recycle()
-        up.recycle()
 
-        // Check after click if an editable HTML input became focused so TV IME pops open cleanly
         postDelayed({
-            webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
-                if (result == "\"true\"" || result == "true") {
-                    webView.requestFocus()
-                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
-                }
+            val upTime = SystemClock.uptimeMillis()
+            val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
             }
-        }, 120L)
+            webView.dispatchTouchEvent(up)
+            up.recycle()
+
+            // Verify if an editable HTML input received focus; open TV IME only if not already visible
+            postDelayed({
+                webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
+                    if ((result == "\"true\"" || result == "true") && !isImeVisible) {
+                        if (!webView.hasFocus()) {
+                            webView.requestFocus()
+                        }
+                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                        imm?.showSoftInput(webView, 0)
+                    }
+                }
+            }, 140L)
+        }, 40L)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (!cursorEnabled || !cursorInitialized) return
+        if (!cursorEnabled || !cursorInitialized || isImeVisible) return
 
         canvas.drawCircle(cursorX + 1.5f * density, cursorY + 2f * density, cursorRadiusPx + 1.5f * density, shadowPaint)
         canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, fillPaint)
