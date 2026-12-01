@@ -1,4 +1,4 @@
-# Obsidian TV Browser
+# RomelsBrowser
 
 An ultra-lightweight, barebone, modern Android TV & Fire TV web browser built from scratch in Kotlin with Jetpack Compose for TV and Android's built-in System `WebView`.
 
@@ -44,17 +44,17 @@ To keep the same signing key across updates (so upgrading preserves your Favorit
 1. Generate a release keystore locally (one time):
    ```bash
    keytool -genkeypair -v \
-     -keystore obsidian-release.keystore \
-     -alias obsidian \
+     -keystore romelsbrowser-release.keystore \
+     -alias romelsbrowser \
      -keyalg RSA -keysize 2048 -validity 10000
    ```
 2. Base64-encode the keystore:
-   - **macOS:** `base64 -i obsidian-release.keystore | pbcopy`
-   - **Linux:** `base64 -w 0 obsidian-release.keystore`
+   - **macOS:** `base64 -i romelsbrowser-release.keystore | pbcopy`
+   - **Linux:** `base64 -w 0 romelsbrowser-release.keystore`
 3. In your GitHub repository, go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add these 4 secrets:
    - `KEYSTORE_BASE64`: The base64 string from step 2
    - `KEYSTORE_PASSWORD`: Your keystore password
-   - `KEY_ALIAS`: `obsidian` (or the alias you chose)
+   - `KEY_ALIAS`: `romelsbrowser` (or the alias you chose)
    - `KEY_PASSWORD`: Your key password
 4. Push a release tag to publish your signed APK:
    ```bash

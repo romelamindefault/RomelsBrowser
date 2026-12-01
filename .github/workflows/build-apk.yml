@@ -59,7 +59,7 @@ jobs:
             exit 1
           fi
           TAG_PART="${GITHUB_REF_NAME:-main}"
-          DEST_APK="${{ runner.temp }}/obsidian-tv-${TAG_PART}.apk"
+          DEST_APK="${{ runner.temp }}/romelsbrowser-${TAG_PART}.apk"
           cp "$SRC_APK" "$DEST_APK"
           echo "path=$DEST_APK" >> "$GITHUB_OUTPUT"
           ls -lh "$DEST_APK"
@@ -67,7 +67,7 @@ jobs:
       - name: Upload APK artifact (direct download, no zip)
         uses: actions/upload-artifact@v7
         with:
-          name: obsidian-tv-apk
+          name: romelsbrowser-apk
           path: ${{ steps.apk.outputs.path }}
           archive: false
 
@@ -77,5 +77,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" "${{ steps.apk.outputs.path }}" \
-            --title "Obsidian TV ${GITHUB_REF_NAME}" \
-            --notes "Automated release build of Obsidian TV Browser (${GITHUB_REF_NAME}). Install directly on Android TV or Fire TV."
+            --title "RomelsBrowser ${GITHUB_REF_NAME}" \
+            --notes "Automated release build of RomelsBrowser (${GITHUB_REF_NAME}). Install directly on Android TV or Fire TV."

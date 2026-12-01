@@ -8,7 +8,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.obsidian.tvbrowser"
+        applicationId = "com.romelsbrowser.tv"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

@@ -8,7 +8,7 @@ object PhoneSyncHtml {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>Obsidian TV — Remote Sync</title>
+<title>RomelsBrowser — Remote Sync</title>
 <style>
   :root {
     --bg: #090a0d;
@@ -78,7 +78,7 @@ object PhoneSyncHtml {
 <div class="wrap">
   <header>
     <div>
-      <h1>OBSIDIAN TV</h1>
+      <h1>ROMELSBROWSER</h1>
       <div class="sub">Paste adblock lists, raw rules &amp; favorites straight to your TV</div>
     </div>
   </header>

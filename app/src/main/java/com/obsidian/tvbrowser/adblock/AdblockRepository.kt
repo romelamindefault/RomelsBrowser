@@ -217,7 +217,7 @@ class AdblockRepository(context: Context) {
                 connectTimeout = 15_000
                 readTimeout = 20_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "ObsidianTV/1.0")
+                setRequestProperty("User-Agent", "RomelsBrowser/1.0")
                 setRequestProperty("Accept-Encoding", "gzip")
             }
             val code = conn.responseCode

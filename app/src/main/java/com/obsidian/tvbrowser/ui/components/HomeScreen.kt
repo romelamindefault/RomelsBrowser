@@ -178,11 +178,11 @@ fun HomeScreen(
                         .background(ObsidianColors.AccentStrong)
                 )
                 Text(
-                    text = "OBSIDIAN",
+                    text = "ROMELSBROWSER",
                     color = ObsidianColors.TextPrimary,
-                    fontSize = 26.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 5.sp
+                    letterSpacing = 4.sp
                 )
             }
 

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ObsidianTvBrowser"
+rootProject.name = "RomelsBrowser"
 include(":app")
