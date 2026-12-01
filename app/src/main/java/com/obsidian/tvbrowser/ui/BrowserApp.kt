@@ -63,6 +63,7 @@ import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
 import com.obsidian.tvbrowser.media.DetectedMedia
 import com.obsidian.tvbrowser.media.PageMediaRegistry
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
@@ -80,9 +81,6 @@ import com.obsidian.tvbrowser.ui.theme.speedExit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private const val TV_USER_AGENT =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 class BrowserController {
     var cursorLayout: VirtualCursorLayout? = null
@@ -183,15 +181,22 @@ fun BrowserApp(
     var latestScriptletsEnabled by remember { mutableStateOf(settings.scriptletsEnabled) }
     var latestWebpageBoost by remember { mutableStateOf(settings.webpageBoostEnabled) }
     var latestBuiltInMediaPlayer by remember { mutableStateOf(settings.builtInMediaPlayerEnabled) }
+    var latestViewMode by remember { mutableStateOf(settings.viewMode) }
     latestAdblockEnabled = settings.adblockEnabled
     latestScriptletsEnabled = settings.scriptletsEnabled
     latestWebpageBoost = settings.webpageBoostEnabled
     latestBuiltInMediaPlayer = settings.builtInMediaPlayerEnabled
+    latestViewMode = settings.viewMode
+
+    var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
 
     var rootHasFocus by remember { mutableStateOf(false) }
 
     fun navigateTo(rawInput: String) {
-        val target = UrlUtils.resolveInputToUrl(rawInput, settings.searchEngine)
+        val target = UrlUtils.adaptUrlForViewMode(
+            UrlUtils.resolveInputToUrl(rawInput, settings.searchEngine),
+            settings.viewMode
+        )
         controller.isHomeScreen = false
         controller.showOverlay = false
         controller.showFavoritesModal = false
@@ -274,6 +279,24 @@ fun BrowserApp(
         )
     }
 
+    LaunchedEffect(settings.viewMode) {
+        val wv = controller.cursorLayout?.webView
+        if (wv != null) {
+            applyViewModeToWebView(wv, settings.viewMode)
+        }
+        if (settings.viewMode != appliedViewMode) {
+            appliedViewMode = settings.viewMode
+            if (!controller.isHomeScreen && currentUrl.isNotBlank()) {
+                val adapted = UrlUtils.adaptUrlForViewMode(currentUrl, settings.viewMode)
+                if (adapted != currentUrl) {
+                    wv?.loadUrl(adapted)
+                } else {
+                    wv?.reload()
+                }
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             controller.cursorLayout?.webView?.destroy()
@@ -332,7 +355,7 @@ fun BrowserApp(
 
                     val jsBridge = MediaJsBridge(
                         mediaRegistry = mediaRegistry,
-                        userAgent = TV_USER_AGENT,
+                        getUserAgent = { latestViewMode.userAgent },
                         getPageUrl = { currentUrl.ifBlank { null } },
                         isAutoCatchEnabled = { latestBuiltInMediaPlayer },
                         isBlockedByAdblock = { url ->
@@ -355,7 +378,8 @@ fun BrowserApp(
                     val webClient = BrowserWebViewClient(
                         adblockEngine = adblockEngine,
                         mediaRegistry = mediaRegistry,
-                        userAgent = TV_USER_AGENT,
+                        getUserAgent = { latestViewMode.userAgent },
+                        getViewMode = { latestViewMode },
                         isAdblockEnabled = { latestAdblockEnabled },
                         isScriptletsEnabled = { latestScriptletsEnabled },
                         isWebpageBoostEnabled = { latestWebpageBoost },
@@ -413,7 +437,13 @@ fun BrowserApp(
                         }
                     )
 
-                    configureWebView(cursorLayout.webView, webClient, chromeClient, jsBridge)
+                    configureWebView(
+                        webView = cursorLayout.webView,
+                        webClient = webClient,
+                        chromeClient = chromeClient,
+                        mediaJsBridge = jsBridge,
+                        viewMode = settings.viewMode
+                    )
                     controller.cursorLayout = cursorLayout
                     controller.webChromeClient = chromeClient
 
@@ -516,6 +546,7 @@ fun BrowserApp(
                     canGoForward = canGoForward,
                     isLoading = isLoading,
                     isFavorite = favoritesRepo.isFavorite(currentUrl),
+                    viewMode = settings.viewMode,
                     adblockEnabled = settings.adblockEnabled,
                     pageBlockedCount = pageBlockedCount,
                     hasDetectedMedia = controller.detectedStreams.isNotEmpty(),
@@ -546,6 +577,9 @@ fun BrowserApp(
                         if (currentUrl.isNotBlank()) {
                             favoritesRepo.toggleFavorite(currentTitle, currentUrl)
                         }
+                    },
+                    onCycleViewMode = {
+                        settingsRepo.setViewMode(settings.viewMode.next())
                     },
                     onToggleAdblock = {
                         settingsRepo.setAdblockEnabled(!settings.adblockEnabled)
@@ -590,6 +624,7 @@ fun BrowserApp(
                     onSelectSpeedMode = { settingsRepo.setSpeedMode(it) },
                     onToggleWebpageBoost = { settingsRepo.setWebpageBoostEnabled(it) },
                     onToggleBuiltInMediaPlayer = { settingsRepo.setBuiltInMediaPlayerEnabled(it) },
+                    onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {
                         controller.cursorLayout?.webView?.apply {
@@ -757,12 +792,21 @@ private fun syncCursorLayoutFocus(
     }
 }
 
+private fun applyViewModeToWebView(webView: WebView, mode: BrowserViewMode) {
+    webView.settings.apply {
+        userAgentString = mode.userAgent
+        useWideViewPort = true
+        loadWithOverviewMode = mode != BrowserViewMode.MOBILE
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 private fun configureWebView(
     webView: WebView,
     webClient: BrowserWebViewClient,
     chromeClient: BrowserWebChromeClient,
-    mediaJsBridge: MediaJsBridge
+    mediaJsBridge: MediaJsBridge,
+    viewMode: BrowserViewMode
 ) {
     webView.setBackgroundColor(Color.parseColor("#090A0D"))
     webView.webViewClient = webClient
@@ -772,8 +816,6 @@ private fun configureWebView(
     webView.settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
-        useWideViewPort = true
-        loadWithOverviewMode = true
         setSupportZoom(true)
         builtInZoomControls = true
         displayZoomControls = false
@@ -785,6 +827,6 @@ private fun configureWebView(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             safeBrowsingEnabled = false
         }
-        userAgentString = TV_USER_AGENT
     }
+    applyViewModeToWebView(webView, viewMode)
 }

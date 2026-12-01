@@ -543,4 +543,65 @@ object ObsidianIcons {
             }
         }
     }
+
+    val Desktop: ImageVector by lazy {
+        strokeIcon("Desktop") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(3f, 4f)
+                horizontalLineTo(21f)
+                verticalLineTo(16f)
+                horizontalLineTo(3f)
+                close()
+                moveTo(12f, 16f)
+                verticalLineTo(20f)
+                moveTo(8f, 20f)
+                horizontalLineTo(16f)
+            }
+        }
+    }
+
+    val Mobile: ImageVector by lazy {
+        strokeIcon("Mobile") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(7f, 2.5f)
+                horizontalLineTo(17f)
+                verticalLineTo(21.5f)
+                horizontalLineTo(7f)
+                close()
+                moveTo(10.5f, 18.5f)
+                horizontalLineTo(13.5f)
+            }
+        }
+    }
+
+    val Tv: ImageVector by lazy {
+        strokeIcon("Tv") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(2.5f, 4.5f)
+                horizontalLineTo(21.5f)
+                verticalLineTo(17f)
+                horizontalLineTo(2.5f)
+                close()
+                moveTo(7.5f, 17f)
+                lineTo(5.5f, 20f)
+                moveTo(16.5f, 17f)
+                lineTo(18.5f, 20f)
+            }
+        }
+    }
 }

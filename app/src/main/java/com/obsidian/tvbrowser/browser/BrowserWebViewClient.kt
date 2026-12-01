@@ -12,12 +12,14 @@ import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.media.DetectedMedia
 import com.obsidian.tvbrowser.media.MediaStreamDetector
 import com.obsidian.tvbrowser.media.PageMediaRegistry
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import java.io.ByteArrayInputStream
 
 class BrowserWebViewClient(
     private val adblockEngine: AdblockEngine,
     private val mediaRegistry: PageMediaRegistry,
-    private val userAgent: String,
+    private val getUserAgent: () -> String,
+    private val getViewMode: () -> BrowserViewMode,
     private val isAdblockEnabled: () -> Boolean,
     private val isScriptletsEnabled: () -> Boolean,
     private val isWebpageBoostEnabled: () -> Boolean,
@@ -75,7 +77,7 @@ class BrowserWebViewClient(
                 url = url,
                 pageUrl = currentPageUrl,
                 pageTitle = currentPageTitle,
-                userAgent = userAgent
+                userAgent = getUserAgent()
             )
             if (detected != null) {
                 val updated = mediaRegistry.record(detected)
@@ -100,6 +102,7 @@ class BrowserWebViewClient(
             view?.canGoBack() == true,
             view?.canGoForward() == true
         )
+        injectViewMode(view)
         if (isWebpageBoostEnabled()) {
             view?.evaluateJavascript(WebViewScripts.buildSpeedBoostScript(true), null)
         }
@@ -111,6 +114,7 @@ class BrowserWebViewClient(
         val safeUrl = url ?: return
         currentPageHost = UrlUtils.extractHost(safeUrl)
         currentPageUrl = safeUrl
+        injectViewMode(view)
         injectScriptlets(view, currentPageHost)
         onUrlUpdatedCallback(
             safeUrl,
@@ -128,6 +132,7 @@ class BrowserWebViewClient(
         currentPageTitle = view?.title
 
         if (view != null) {
+            injectViewMode(view)
             injectScriptlets(view, host)
             view.evaluateJavascript(
                 WebViewScripts.buildSpeedBoostScript(isWebpageBoostEnabled()),
@@ -160,6 +165,10 @@ class BrowserWebViewClient(
             view?.canGoBack() == true,
             view?.canGoForward() == true
         )
+    }
+
+    private fun injectViewMode(view: WebView?) {
+        view?.evaluateJavascript(WebViewScripts.buildViewModeScript(getViewMode()), null)
     }
 
     private fun injectScriptlets(view: WebView?, host: String?) {

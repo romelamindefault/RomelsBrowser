@@ -6,4 +6,5 @@ local.properties
 *.iml
 *.keystore
 *.jks
+!app/signing/romelsbrowser-sideload.jks
 .DS_Store

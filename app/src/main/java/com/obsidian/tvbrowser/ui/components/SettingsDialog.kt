@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +44,7 @@ import androidx.tv.material3.Text
 import com.obsidian.tvbrowser.adblock.AdblockStats
 import com.obsidian.tvbrowser.adblock.FilterListEntry
 import com.obsidian.tvbrowser.model.BrowserSettings
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.model.SearchEngine
 import com.obsidian.tvbrowser.model.SpeedMode
 import com.obsidian.tvbrowser.ui.theme.LocalSpeedMode
@@ -67,6 +69,7 @@ fun SettingsDialog(
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
     onToggleBuiltInMediaPlayer: (Boolean) -> Unit,
+    onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
     onToggleAdblock: (Boolean) -> Unit,
@@ -87,8 +90,9 @@ fun SettingsDialog(
     val tab1Focus = remember { FocusRequester() }
     val tab2Focus = remember { FocusRequester() }
     val contentFirstFocus = remember { FocusRequester() }
+    var lastFocusedTarget by remember(activeTab) { mutableStateOf<FocusRequester?>(null) }
 
-    LaunchedEffect(isActive, focusRecoveryTick) {
+    LaunchedEffect(isActive) {
         if (isActive) {
             withFrameNanos { }
             val target = when (activeTab) {
@@ -97,6 +101,23 @@ fun SettingsDialog(
                 else -> tab2Focus
             }
             runCatching { target.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(focusRecoveryTick) {
+        if (isActive && focusRecoveryTick > 0) {
+            withFrameNanos { }
+            val restored = lastFocusedTarget?.let { req ->
+                runCatching { req.requestFocus(); true }.getOrDefault(false)
+            } == true
+            if (!restored) {
+                val fallback = when (activeTab) {
+                    0 -> tab0Focus
+                    1 -> tab1Focus
+                    else -> tab2Focus
+                }
+                runCatching { fallback.requestFocus() }
+            }
         }
     }
 
@@ -184,6 +205,7 @@ fun SettingsDialog(
                     onSelectSpeedMode = onSelectSpeedMode,
                     onToggleWebpageBoost = onToggleWebpageBoost,
                     onToggleBuiltInMediaPlayer = onToggleBuiltInMediaPlayer,
+                    onSelectViewMode = onSelectViewMode,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onClearBrowsingData = onClearBrowsingData
                 )
@@ -208,7 +230,8 @@ fun SettingsDialog(
                     onPasteRulesOrUrls = onPasteRulesOrUrls,
                     onSaveCustomRules = onSaveCustomRules,
                     onOpenQrImport = onOpenQrImport,
-                    onRegisterTextExit = onRegisterTextExit
+                    onRegisterTextExit = onRegisterTextExit,
+                    onRememberFocus = { req -> lastFocusedTarget = req }
                 )
 
                 else -> RemoteControlsTab()
@@ -259,6 +282,7 @@ private fun GeneralAndSpeedTab(
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
     onToggleBuiltInMediaPlayer: (Boolean) -> Unit,
+    onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit
 ) {
@@ -331,6 +355,65 @@ private fun GeneralAndSpeedTab(
             focusScale = focusScale,
             onClick = { onToggleBuiltInMediaPlayer(!settings.builtInMediaPlayerEnabled) }
         )
+
+        Column {
+            SectionTitle("Website Mode")
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BrowserViewMode.entries.forEach { mode ->
+                    val selected = settings.viewMode == mode
+                    val modeIcon = when (mode) {
+                        BrowserViewMode.DESKTOP -> ObsidianIcons.Desktop
+                        BrowserViewMode.MOBILE -> ObsidianIcons.Mobile
+                        BrowserViewMode.TV -> ObsidianIcons.Tv
+                    }
+                    Surface(
+                        onClick = { onSelectViewMode(mode) },
+                        modifier = Modifier.weight(1f),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                        colors = obsidianSurfaceColors(
+                            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.14f) else ObsidianColors.SurfaceElevated,
+                            focusedContainerColor = ObsidianColors.SurfaceFocused
+                        ),
+                        border = obsidianSurfaceBorder(
+                            focusedColor = ObsidianColors.FocusRing,
+                            defaultColor = if (selected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
+                            radiusDp = 12
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = modeIcon,
+                                    contentDescription = null,
+                                    tint = if (selected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = mode.label,
+                                    color = if (selected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = mode.description,
+                                color = ObsidianColors.TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         Column {
             SectionTitle("Default Search Engine")
@@ -422,17 +505,23 @@ private fun AdblockerTab(
     onPasteRulesOrUrls: (String) -> Unit,
     onSaveCustomRules: (String) -> Unit,
     onOpenQrImport: () -> Unit,
-    onRegisterTextExit: (((() -> Unit)?) -> Unit)
+    onRegisterTextExit: (((() -> Unit)?) -> Unit),
+    onRememberFocus: (FocusRequester) -> Unit
 ) {
     var pasteBox by remember { mutableStateOf("") }
     var editingCustom by remember(customRules) { mutableStateOf(customRules) }
     var pasteFeedback by remember { mutableStateOf<String?>(null) }
 
+    val pasteInputFocus = remember { FocusRequester() }
+    val addPastedBtnFocus = remember { FocusRequester() }
+    val customRulesFocus = remember { FocusRequester() }
+    val saveCustomBtnFocus = remember { FocusRequester() }
+
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        item {
+        item(key = "toggle_adblock") {
             ToggleRow(
                 title = "Pure Kotlin Adblocker",
                 subtitle = "${stats.domainRuleCount} domains · ${stats.patternRuleCount} patterns · ${stats.cosmeticSelectorCount} selectors · $totalBlockedSession blocked this session",
@@ -440,12 +529,13 @@ private fun AdblockerTab(
                 focusScale = focusScale,
                 modifier = Modifier
                     .focusRequester(firstItemFocus)
+                    .onFocusChanged { if (it.hasFocus) onRememberFocus(firstItemFocus) }
                     .focusProperties { up = tabBarFocus },
                 onClick = { onToggleAdblock(!adblockEnabled) }
             )
         }
 
-        item {
+        item(key = "toggle_scriptlets") {
             ToggleRow(
                 title = "Video Ad Scriptlets",
                 subtitle = "Blocks YouTube, VAST/IMA & pop-up video ads without breaking playback",
@@ -455,7 +545,7 @@ private fun AdblockerTab(
             )
         }
 
-        item {
+        item(key = "actions_row") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -485,7 +575,7 @@ private fun AdblockerTab(
             }
         }
 
-        item {
+        item(key = "lists_header") {
             SectionTitle("Subscribed Filter Lists (${filterLists.size})")
         }
 
@@ -568,7 +658,7 @@ private fun AdblockerTab(
             }
         }
 
-        item {
+        item(key = "direct_paste") {
             SectionTitle("Direct Copy-Paste (URLs or Raw Rules)")
             Spacer(modifier = Modifier.height(6.dp))
             TvTextInputField(
@@ -576,10 +666,12 @@ private fun AdblockerTab(
                 onValueChange = { pasteBox = it },
                 placeholder = "Select to paste filter list URLs (https://...) or raw rules (||ads.example.com^, 0.0.0.0 tracker.net, @@||ok.com^, ##.ad)...",
                 focusScale = focusScale,
+                surfaceFocusRequester = pasteInputFocus,
                 singleLine = false,
                 height = 84.dp,
                 fontSize = 12.sp,
                 onRegisterTextExit = onRegisterTextExit,
+                onFocused = { onRememberFocus(pasteInputFocus) },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -593,12 +685,16 @@ private fun AdblockerTab(
                     focusScale = focusScale,
                     onClick = {
                         if (pasteBox.isNotBlank()) {
+                            onRememberFocus(addPastedBtnFocus)
                             onPasteRulesOrUrls(pasteBox)
                             pasteBox = ""
                             pasteFeedback = "Added and reloaded adblock rules."
                         }
                     },
-                    modifier = Modifier.width(220.dp),
+                    modifier = Modifier
+                        .width(220.dp)
+                        .focusRequester(addPastedBtnFocus)
+                        .onFocusChanged { if (it.hasFocus) onRememberFocus(addPastedBtnFocus) },
                     accent = true
                 )
                 if (pasteFeedback != null) {
@@ -611,7 +707,7 @@ private fun AdblockerTab(
             }
         }
 
-        item {
+        item(key = "custom_rules") {
             SectionTitle("Custom Raw Rules Editor")
             Spacer(modifier = Modifier.height(6.dp))
             TvTextInputField(
@@ -619,10 +715,12 @@ private fun AdblockerTab(
                 onValueChange = { editingCustom = it },
                 placeholder = "No custom rules saved yet. Select to edit.",
                 focusScale = focusScale,
+                surfaceFocusRequester = customRulesFocus,
                 singleLine = false,
                 height = 92.dp,
                 fontSize = 12.sp,
                 onRegisterTextExit = onRegisterTextExit,
+                onFocused = { onRememberFocus(customRulesFocus) },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -630,10 +728,14 @@ private fun AdblockerTab(
                 label = "Save Custom Rules",
                 focusScale = focusScale,
                 onClick = {
+                    onRememberFocus(saveCustomBtnFocus)
                     onSaveCustomRules(editingCustom)
                     pasteFeedback = "Custom rules saved."
                 },
-                modifier = Modifier.width(190.dp)
+                modifier = Modifier
+                    .width(190.dp)
+                    .focusRequester(saveCustomBtnFocus)
+                    .onFocusChanged { if (it.hasFocus) onRememberFocus(saveCustomBtnFocus) }
             )
         }
     }

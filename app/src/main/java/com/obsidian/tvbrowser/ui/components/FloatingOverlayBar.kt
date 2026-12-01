@@ -36,6 +36,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.ui.theme.LocalSpeedMode
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
 import com.obsidian.tvbrowser.ui.theme.ObsidianIcons
@@ -52,6 +53,7 @@ fun FloatingOverlayBar(
     canGoForward: Boolean,
     isLoading: Boolean,
     isFavorite: Boolean,
+    viewMode: BrowserViewMode,
     adblockEnabled: Boolean,
     pageBlockedCount: Int,
     hasDetectedMedia: Boolean,
@@ -62,6 +64,7 @@ fun FloatingOverlayBar(
     onHome: () -> Unit,
     onNavigate: (String) -> Unit,
     onToggleFavorite: () -> Unit,
+    onCycleViewMode: () -> Unit,
     onToggleAdblock: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -205,6 +208,50 @@ fun FloatingOverlayBar(
                 onClick = onToggleFavorite,
                 modifier = Modifier.focusRequester(initialFocus)
             )
+
+            // Quick Website View Mode toggle (Desktop / Mobile / TV)
+            val modeIcon = when (viewMode) {
+                BrowserViewMode.DESKTOP -> ObsidianIcons.Desktop
+                BrowserViewMode.MOBILE -> ObsidianIcons.Mobile
+                BrowserViewMode.TV -> ObsidianIcons.Tv
+            }
+            val modeColor = if (viewMode == BrowserViewMode.DESKTOP) {
+                ObsidianColors.Accent
+            } else {
+                ObsidianColors.TextPrimary
+            }
+            Surface(
+                onClick = onCycleViewMode,
+                modifier = Modifier.height(40.dp),
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                colors = obsidianSurfaceColors(
+                    containerColor = ObsidianColors.SurfaceElevated,
+                    focusedContainerColor = ObsidianColors.SurfaceFocused
+                ),
+                border = obsidianSurfaceBorder(radiusDp = 10)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = modeIcon,
+                        contentDescription = "Website Mode: ${viewMode.label}",
+                        tint = modeColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = viewMode.shortLabel,
+                        color = modeColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
             // Quick Adblock On/Off toggle with blocked-request counter badge
             Surface(

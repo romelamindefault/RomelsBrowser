@@ -3,6 +3,7 @@ package com.obsidian.tvbrowser.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.obsidian.tvbrowser.model.BrowserSettings
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.model.SearchEngine
 import com.obsidian.tvbrowser.model.SpeedMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,7 @@ class SettingsRepository(context: Context) {
         val boostDefault = speed == SpeedMode.INSTANT
         val webpageBoost = prefs.getBoolean(KEY_WEBPAGE_BOOST, boostDefault)
         val searchEngine = SearchEngine.fromKey(prefs.getString(KEY_SEARCH_ENGINE, SearchEngine.DUCKDUCKGO.key))
+        val viewMode = BrowserViewMode.fromKey(prefs.getString(KEY_VIEW_MODE, BrowserViewMode.DESKTOP.key))
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
         val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
         val builtInMediaPlayer = prefs.getBoolean(KEY_BUILTIN_MEDIA_PLAYER, true)
@@ -29,6 +31,7 @@ class SettingsRepository(context: Context) {
             speedMode = speed,
             webpageBoostEnabled = webpageBoost,
             searchEngine = searchEngine,
+            viewMode = viewMode,
             adblockEnabled = adblockEnabled,
             scriptletsEnabled = scriptletsEnabled,
             builtInMediaPlayerEnabled = builtInMediaPlayer
@@ -54,6 +57,11 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(searchEngine = engine)
     }
 
+    fun setViewMode(mode: BrowserViewMode) {
+        prefs.edit().putString(KEY_VIEW_MODE, mode.key).apply()
+        _settings.value = _settings.value.copy(viewMode = mode)
+    }
+
     fun setAdblockEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ADBLOCK_ENABLED, enabled).apply()
         _settings.value = _settings.value.copy(adblockEnabled = enabled)
@@ -74,6 +82,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_SPEED_MODE = "speed_mode"
         private const val KEY_WEBPAGE_BOOST = "webpage_boost"
         private const val KEY_SEARCH_ENGINE = "search_engine"
+        private const val KEY_VIEW_MODE = "browser_view_mode"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
         private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
         private const val KEY_BUILTIN_MEDIA_PLAYER = "builtin_media_player"

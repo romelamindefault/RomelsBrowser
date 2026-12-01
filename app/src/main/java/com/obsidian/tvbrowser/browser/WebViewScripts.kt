@@ -1,5 +1,7 @@
 package com.obsidian.tvbrowser.browser
 
+import com.obsidian.tvbrowser.model.BrowserViewMode
+
 /**
  * Strict ES5-only JavaScript snippets for safe execution on older Android WebView / Fire OS 6 engines.
  * No const, let, arrow functions, template literals, optional chaining, or nullish coalescing.
@@ -275,5 +277,63 @@ object WebViewScripts {
             }
         }
         return sb.toString()
+    }
+
+    fun buildViewModeScript(mode: BrowserViewMode): String {
+        val platform: String
+        val touchPoints: Int
+        val isMobile: String
+        val chPlatform: String
+        val chModel: String
+        when (mode) {
+            BrowserViewMode.DESKTOP -> {
+                platform = "Win32"
+                touchPoints = 0
+                isMobile = "false"
+                chPlatform = "Windows"
+                chModel = ""
+            }
+            BrowserViewMode.MOBILE -> {
+                platform = "Linux armv8l"
+                touchPoints = 5
+                isMobile = "true"
+                chPlatform = "Android"
+                chModel = "Pixel 8"
+            }
+            BrowserViewMode.TV -> {
+                platform = "Linux aarch64"
+                touchPoints = 0
+                isMobile = "false"
+                chPlatform = "Android"
+                chModel = "Android TV"
+            }
+        }
+        return "(function(){" +
+            "try{" +
+            "if(navigator){" +
+            "try{Object.defineProperty(navigator,'platform',{configurable:true,get:function(){return '$platform';}});}catch(e){}" +
+            "try{Object.defineProperty(navigator,'maxTouchPoints',{configurable:true,get:function(){return $touchPoints;}});}catch(e){}" +
+            "try{" +
+            "var uaData={" +
+            "brands:[{brand:'Chromium',version:'131'},{brand:'Google Chrome',version:'131'}]," +
+            "mobile:$isMobile," +
+            "platform:'$chPlatform'," +
+            "getHighEntropyValues:function(hints){" +
+            "return Promise.resolve({" +
+            "brands:[{brand:'Chromium',version:'131'},{brand:'Google Chrome',version:'131'}]," +
+            "mobile:$isMobile," +
+            "platform:'$chPlatform'," +
+            "model:'$chModel'," +
+            "platformVersion:'14.0.0'," +
+            "uaFullVersion:'131.0.0.0'" +
+            "});" +
+            "}," +
+            "toJSON:function(){return{brands:this.brands,mobile:this.mobile,platform:this.platform};}" +
+            "};" +
+            "Object.defineProperty(navigator,'userAgentData',{configurable:true,get:function(){return uaData;}});" +
+            "}catch(e){}" +
+            "}" +
+            "}catch(e){}" +
+            "})();"
     }
 }

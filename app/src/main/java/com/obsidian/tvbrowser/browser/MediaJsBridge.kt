@@ -12,7 +12,7 @@ import org.json.JSONArray
 
 class MediaJsBridge(
     private val mediaRegistry: PageMediaRegistry,
-    private val userAgent: String,
+    private val getUserAgent: () -> String,
     private val getPageUrl: () -> String?,
     private val isAutoCatchEnabled: () -> Boolean,
     private val isBlockedByAdblock: (String) -> Boolean,
@@ -62,14 +62,14 @@ class MediaJsBridge(
                     url = src,
                     pageUrl = getPageUrl(),
                     pageTitle = title.ifBlank { null },
-                    userAgent = userAgent
+                    userAgent = getUserAgent()
                 ) ?: DetectedMedia(
                     url = src,
                     title = title.trim().ifEmpty { "Web ${if (mediaKind == MediaKind.VIDEO) "Video" else "Audio"}" },
                     kind = mediaKind,
                     format = MediaStreamDetector.inferFormatFromUrl(src, mediaKind),
                     pageUrl = getPageUrl(),
-                    userAgent = userAgent
+                    userAgent = getUserAgent()
                 )
                 detected.copy(
                     subtitles = subtitles,
@@ -139,14 +139,14 @@ class MediaJsBridge(
             url = src,
             pageUrl = getPageUrl(),
             pageTitle = title.ifBlank { null },
-            userAgent = userAgent
+            userAgent = getUserAgent()
         ) ?: DetectedMedia(
             url = src,
             title = title.trim().ifEmpty { "Web ${if (mediaKind == MediaKind.VIDEO) "Video" else "Audio"}" },
             kind = mediaKind,
             format = MediaStreamDetector.inferFormatFromUrl(src, mediaKind),
             pageUrl = getPageUrl(),
-            userAgent = userAgent
+            userAgent = getUserAgent()
         )).copy(subtitles = subtitles)
 
         val updated = mediaRegistry.record(media)

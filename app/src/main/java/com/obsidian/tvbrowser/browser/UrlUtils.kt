@@ -1,6 +1,8 @@
 package com.obsidian.tvbrowser.browser
 
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.model.SearchEngine
+import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -106,5 +108,77 @@ object UrlUtils {
     fun displayHost(url: String): String {
         val host = extractHost(url) ?: return url
         return if (host.startsWith("www.")) host.removePrefix("www.") else host
+    }
+
+    fun adaptUrlForViewMode(rawUrl: String, mode: BrowserViewMode): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || mode == BrowserViewMode.TV) return rawUrl
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return rawUrl
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: return rawUrl
+        if (scheme != "http" && scheme != "https") return rawUrl
+        val origHost = uri.host?.lowercase(Locale.US) ?: return rawUrl
+
+        val origPath = uri.rawPath.orEmpty()
+        val origFragment = uri.rawFragment
+        var newHost = origHost
+        var newPath = origPath
+        var newFragment = origFragment
+
+        when (mode) {
+            BrowserViewMode.DESKTOP -> {
+                newHost = when {
+                    origHost == "m.youtube.com" -> "www.youtube.com"
+                    origHost.startsWith("m.") && origHost.substring(2).contains('.') -> origHost.substring(2)
+                    origHost.startsWith("mobile.") && origHost.substring(7).contains('.') -> origHost.substring(7)
+                    else -> origHost
+                }
+                if ((newHost == "youtube.com" || newHost == "www.youtube.com") &&
+                    (origPath == "/tv" || origPath.startsWith("/tv/"))
+                ) {
+                    newPath = "/"
+                    if (origFragment != null && origFragment.startsWith("/")) {
+                        newFragment = null
+                    }
+                }
+            }
+
+            BrowserViewMode.MOBILE -> {
+                if ((origHost == "youtube.com" || origHost == "www.youtube.com") &&
+                    (origPath == "/tv" || origPath.startsWith("/tv/"))
+                ) {
+                    newHost = "m.youtube.com"
+                    newPath = "/"
+                    if (origFragment != null && origFragment.startsWith("/")) {
+                        newFragment = null
+                    }
+                }
+            }
+
+            BrowserViewMode.TV -> Unit
+        }
+
+        if (newHost == origHost && newPath == origPath && newFragment == origFragment) {
+            return rawUrl
+        }
+
+        val sb = StringBuilder()
+        sb.append(scheme).append("://")
+        val userInfo = uri.rawUserInfo
+        if (!userInfo.isNullOrEmpty()) {
+            sb.append(userInfo).append('@')
+        }
+        sb.append(newHost)
+        if (uri.port != -1) {
+            sb.append(':').append(uri.port)
+        }
+        sb.append(newPath)
+        val rawQuery = uri.rawQuery
+        if (rawQuery != null) {
+            sb.append('?').append(rawQuery)
+        }
+        if (newFragment != null) {
+            sb.append('#').append(newFragment)
+        }
+        return sb.toString()
     }
 }

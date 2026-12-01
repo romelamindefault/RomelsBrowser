@@ -2,6 +2,7 @@ package com.obsidian.tvbrowser.browser
 
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.adblock.ScriptletRule
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.model.SearchEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,7 +66,10 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
             WebViewScripts.MEDIA_CATCHER_SCRIPT,
             WebViewScripts.AD_SKIP_HELPER_SCRIPT,
-            WebViewScripts.SKIP_AD_NOW_SCRIPT
+            WebViewScripts.SKIP_AD_NOW_SCRIPT,
+            WebViewScripts.buildViewModeScript(BrowserViewMode.DESKTOP),
+            WebViewScripts.buildViewModeScript(BrowserViewMode.MOBILE),
+            WebViewScripts.buildViewModeScript(BrowserViewMode.TV)
         )
 
         for (js in scripts) {
@@ -110,5 +114,37 @@ class UrlUtilsAndEs5ScriptsTest {
         assertTrue(ytBundle.contains("ytInitialPlayerResponse"))
         assertFalse(ytBundle.contains("delete node.streamingData"))
         assertFalse(genericBundle.contains("ytInitialPlayerResponse"))
+    }
+
+    @Test
+    fun adaptUrlForViewMode_rewritesMobileAndTvUrlsAppropriately() {
+        assertEquals(
+            "https://www.youtube.com/watch?v=123",
+            UrlUtils.adaptUrlForViewMode("https://m.youtube.com/watch?v=123", BrowserViewMode.DESKTOP)
+        )
+        assertEquals(
+            "https://www.youtube.com/",
+            UrlUtils.adaptUrlForViewMode("https://www.youtube.com/tv#/watch?v=123", BrowserViewMode.DESKTOP)
+        )
+        assertEquals(
+            "https://example.com/news",
+            UrlUtils.adaptUrlForViewMode("https://mobile.example.com/news", BrowserViewMode.DESKTOP)
+        )
+        assertEquals(
+            "https://m.youtube.com/",
+            UrlUtils.adaptUrlForViewMode("https://www.youtube.com/tv", BrowserViewMode.MOBILE)
+        )
+        assertEquals(
+            "https://example.com/video",
+            UrlUtils.adaptUrlForViewMode("https://example.com/video", BrowserViewMode.TV)
+        )
+
+        assertEquals(BrowserViewMode.MOBILE, BrowserViewMode.DESKTOP.next())
+        assertEquals(BrowserViewMode.TV, BrowserViewMode.MOBILE.next())
+        assertEquals(BrowserViewMode.DESKTOP, BrowserViewMode.TV.next())
+
+        assertTrue(WebViewScripts.buildViewModeScript(BrowserViewMode.DESKTOP).contains("Win32"))
+        assertTrue(WebViewScripts.buildViewModeScript(BrowserViewMode.MOBILE).contains("Pixel 8"))
+        assertTrue(WebViewScripts.buildViewModeScript(BrowserViewMode.TV).contains("Android TV"))
     }
 }

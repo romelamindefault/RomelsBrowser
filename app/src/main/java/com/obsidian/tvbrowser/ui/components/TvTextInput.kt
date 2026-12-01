@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -32,6 +35,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -47,6 +51,7 @@ import androidx.tv.material3.Text
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
 import com.obsidian.tvbrowser.ui.theme.obsidianSurfaceBorder
 import com.obsidian.tvbrowser.ui.theme.obsidianSurfaceColors
+import kotlinx.coroutines.delay
 
 /**
  * Crash-free TV text input that never nests a focusable BasicTextField inside a focusable Surface.
@@ -70,20 +75,36 @@ fun TvTextInputField(
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
     onRegisterTextExit: (((() -> Unit)?) -> Unit)? = null,
+    onFocused: (() -> Unit)? = null,
     onSubmit: ((String) -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     var isEditing by remember { mutableStateOf(false) }
     var restoreFocusOnExit by remember { mutableStateOf(false) }
+    var isSurfaceFocused by remember { mutableStateOf(false) }
     val textFieldFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    var sawImeVisible by remember(isEditing) { mutableStateOf(false) }
 
     fun exitEditing() {
         keyboard?.hide()
         restoreFocusOnExit = true
         isEditing = false
         onRegisterTextExit?.invoke(null)
+    }
+
+    LaunchedEffect(isEditing, imeVisible) {
+        if (isEditing && imeVisible) {
+            sawImeVisible = true
+        } else if (isEditing && sawImeVisible && !imeVisible) {
+            delay(120L)
+            if (isEditing) {
+                exitEditing()
+            }
+        }
     }
 
     LaunchedEffect(isEditing) {
@@ -93,8 +114,16 @@ fun TvTextInputField(
             keyboard?.show()
         } else if (restoreFocusOnExit) {
             restoreFocusOnExit = false
+            onFocused?.invoke()
+            withFrameNanos { }
             withFrameNanos { }
             runCatching { surfaceFocusRequester.requestFocus() }
+            val retryDelays = longArrayOf(60L, 120L, 200L)
+            for (waitMs in retryDelays) {
+                delay(waitMs)
+                if (isEditing || isSurfaceFocused) break
+                runCatching { surfaceFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -119,11 +148,15 @@ fun TvTextInputField(
                 .border(2.dp, ObsidianColors.Accent, shape)
                 .padding(horizontal = 14.dp, vertical = if (singleLine) 0.dp else 10.dp)
                 .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyUp &&
-                        (ev.key == Key.Back || ev.key == Key.Escape)
-                    ) {
-                        exitEditing()
-                        true
+                    if (ev.key == Key.Back || ev.key == Key.Escape) {
+                        if (ev.type == KeyEventType.KeyDown) {
+                            true
+                        } else if (ev.type == KeyEventType.KeyUp) {
+                            exitEditing()
+                            true
+                        } else {
+                            false
+                        }
                     } else {
                         false
                     }
@@ -188,7 +221,13 @@ fun TvTextInputField(
             onClick = { isEditing = true },
             modifier = modifier
                 .height(height)
-                .focusRequester(surfaceFocusRequester),
+                .focusRequester(surfaceFocusRequester)
+                .onFocusChanged { state ->
+                    isSurfaceFocused = state.isFocused
+                    if (state.hasFocus) {
+                        onFocused?.invoke()
+                    }
+                },
             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(cornerRadiusDp.dp)),
             scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
             colors = obsidianSurfaceColors(
