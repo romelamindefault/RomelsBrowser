@@ -23,7 +23,7 @@ class BrowserWebViewClient(
     private val isAdblockEnabled: () -> Boolean,
     private val isScriptletsEnabled: () -> Boolean,
     private val isWebpageBoostEnabled: () -> Boolean,
-    private val isBuiltInPlayerEnabled: () -> Boolean,
+    private val isAutoCatchEnabled: () -> Boolean,
     private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
@@ -148,7 +148,7 @@ class BrowserWebViewClient(
                 null
             )
             view.evaluateJavascript(
-                WebViewScripts.buildSetAutoCatchScript(isBuiltInPlayerEnabled()),
+                WebViewScripts.buildSetAutoCatchScript(isAutoCatchEnabled()),
                 null
             )
             view.evaluateJavascript(

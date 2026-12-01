@@ -141,4 +141,38 @@ class MediaStreamDetectorTest {
         assertEquals(2160, collected[1].height)
         assertEquals(720, collected.last().height)
     }
+
+    @Test
+    fun detectFromUrl_blocksNonYouTubeAdNetworks_andRanksFullVideosAboveShortClips() {
+        val nonYtAdUrls = listOf(
+            "https://s.exoclick.com/video/promo.mp4",
+            "https://cdn.trafficjunky.net/clips/banner_video.mp4",
+            "https://tsyndicate.com/api/video/123.mp4",
+            "https://media.example.com/advideo/spot_15s.mp4",
+            "https://media.example.com/ads/preroll.m3u8"
+        )
+        for (url in nonYtAdUrls) {
+            assertTrue("Expected ad URL rejection for $url", MediaStreamDetector.isLikelyAdUrl(url))
+            assertNull(MediaStreamDetector.detectFromUrl(url, null, null, null))
+        }
+
+        val registry = PageMediaRegistry()
+        val shortAdLikeHls = MediaStreamDetector.detectFromUrl(
+            "https://cdn.example.com/promo/clip.m3u8",
+            null,
+            "Short",
+            null
+        )!!.copy(durationSec = 15)
+        val fullVideoMp4 = MediaStreamDetector.detectFromUrl(
+            "https://cdn.example.com/feature/movie_1080p.mp4",
+            null,
+            "Feature",
+            null
+        )!!.copy(durationSec = 600)
+
+        registry.record(shortAdLikeHls)
+        registry.record(fullVideoMp4)
+
+        assertEquals(fullVideoMp4.url, registry.bestVideoStream()?.url)
+    }
 }

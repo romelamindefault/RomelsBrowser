@@ -47,7 +47,29 @@ object MediaStreamDetector {
         "/adserver",
         "ad_type=",
         "adformat=",
-        "&oad="
+        "&oad=",
+        "exoclick.",
+        "exosrv.",
+        "trafficjunky.",
+        "tsyndicate.",
+        "realsrv.",
+        "juicyads.",
+        "adsterra.",
+        "propellerads.",
+        "hilltopads.",
+        "clickadu.",
+        "vidazoo.",
+        "connatix.",
+        "teads.tv",
+        "aniview.",
+        "cedato.",
+        "brid.tv/ads",
+        "/advideo",
+        "/video_ad",
+        "/videoad",
+        "/ads/",
+        "/postroll",
+        "/vmap"
     )
 
     private val PREVIEW_URL_HINTS = listOf(
@@ -258,6 +280,7 @@ class PageMediaRegistry(private val maxItems: Int = 16) {
                     title = if (media.title.isNotBlank()) media.title else existing.title,
                     subtitles = if (media.subtitles.isNotEmpty()) media.subtitles else existing.subtitles,
                     startPositionMs = if (media.startPositionMs > 0L) media.startPositionMs else existing.startPositionMs,
+                    durationSec = maxOf(existing.durationSec, media.durationSec),
                     qualityHeight = maxOf(existing.qualityHeight, media.qualityHeight),
                     qualityLabel = media.qualityLabel ?: existing.qualityLabel,
                     isMasterPlaylist = existing.isMasterPlaylist || media.isMasterPlaylist,
@@ -322,7 +345,8 @@ class PageMediaRegistry(private val maxItems: Int = 16) {
 
     private fun snapshotLocked(): List<DetectedMedia> =
         items.values.sortedWith(
-            compareByDescending<DetectedMedia> { it.isMasterPlaylist }
+            compareByDescending<DetectedMedia> { it.durationSec == 0 || it.durationSec > 45 }
+                .thenByDescending { it.isMasterPlaylist }
                 .thenByDescending { it.format.priority }
                 .thenByDescending { it.qualityHeight }
                 .thenByDescending { it.detectedAtMs }

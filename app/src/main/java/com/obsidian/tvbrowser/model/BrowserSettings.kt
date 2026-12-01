@@ -73,5 +73,6 @@ data class BrowserSettings(
     val viewMode: BrowserViewMode = BrowserViewMode.DESKTOP,
     val adblockEnabled: Boolean = true,
     val scriptletsEnabled: Boolean = true,
-    val builtInMediaPlayerEnabled: Boolean = true
+    val builtInMediaPlayerEnabled: Boolean = true,
+    val autoCatchMediaEnabled: Boolean = false
 )

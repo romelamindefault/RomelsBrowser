@@ -181,11 +181,13 @@ fun BrowserApp(
     var latestScriptletsEnabled by remember { mutableStateOf(settings.scriptletsEnabled) }
     var latestWebpageBoost by remember { mutableStateOf(settings.webpageBoostEnabled) }
     var latestBuiltInMediaPlayer by remember { mutableStateOf(settings.builtInMediaPlayerEnabled) }
+    var latestAutoCatchMedia by remember { mutableStateOf(settings.autoCatchMediaEnabled) }
     var latestViewMode by remember { mutableStateOf(settings.viewMode) }
     latestAdblockEnabled = settings.adblockEnabled
     latestScriptletsEnabled = settings.scriptletsEnabled
     latestWebpageBoost = settings.webpageBoostEnabled
     latestBuiltInMediaPlayer = settings.builtInMediaPlayerEnabled
+    latestAutoCatchMedia = settings.autoCatchMediaEnabled
     latestViewMode = settings.viewMode
 
     var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
@@ -272,9 +274,11 @@ fun BrowserApp(
         }
     }
 
-    LaunchedEffect(settings.builtInMediaPlayerEnabled) {
+    LaunchedEffect(settings.builtInMediaPlayerEnabled, settings.autoCatchMediaEnabled) {
         controller.cursorLayout?.webView?.evaluateJavascript(
-            WebViewScripts.buildSetAutoCatchScript(settings.builtInMediaPlayerEnabled),
+            WebViewScripts.buildSetAutoCatchScript(
+                settings.builtInMediaPlayerEnabled && settings.autoCatchMediaEnabled
+            ),
             null
         )
     }
@@ -357,7 +361,7 @@ fun BrowserApp(
                         mediaRegistry = mediaRegistry,
                         getUserAgent = { latestViewMode.userAgent },
                         getPageUrl = { currentUrl.ifBlank { null } },
-                        isAutoCatchEnabled = { latestBuiltInMediaPlayer },
+                        isAutoCatchEnabled = { latestBuiltInMediaPlayer && latestAutoCatchMedia },
                         isBlockedByAdblock = { url ->
                             adblockEngine.shouldBlockRequest(
                                 url = url,
@@ -383,7 +387,7 @@ fun BrowserApp(
                         isAdblockEnabled = { latestAdblockEnabled },
                         isScriptletsEnabled = { latestScriptletsEnabled },
                         isWebpageBoostEnabled = { latestWebpageBoost },
-                        isBuiltInPlayerEnabled = { latestBuiltInMediaPlayer },
+                        isAutoCatchEnabled = { latestBuiltInMediaPlayer && latestAutoCatchMedia },
                         onPageStartedCallback = { url, back, fwd ->
                             currentUrl = url
                             canGoBack = back
@@ -416,6 +420,7 @@ fun BrowserApp(
                         onFullscreenChanged = { full ->
                             if (full &&
                                 latestBuiltInMediaPlayer &&
+                                latestAutoCatchMedia &&
                                 controller.activeMedia == null &&
                                 jsBridge.shouldAutoCatchNow()
                             ) {
@@ -479,7 +484,7 @@ fun BrowserApp(
             }
 
             // Subtle non-intrusive media badge when a webpage stream is detected
-            if (allowWebViewFocus && controller.detectedStreams.isNotEmpty()) {
+            if (allowWebViewFocus && settings.builtInMediaPlayerEnabled && controller.detectedStreams.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -497,7 +502,7 @@ fun BrowserApp(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = "Media ready · Menu → Play",
+                        text = "TV Player ready · Menu → Play",
                         color = ObsidianColors.TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -624,6 +629,7 @@ fun BrowserApp(
                     onSelectSpeedMode = { settingsRepo.setSpeedMode(it) },
                     onToggleWebpageBoost = { settingsRepo.setWebpageBoostEnabled(it) },
                     onToggleBuiltInMediaPlayer = { settingsRepo.setBuiltInMediaPlayerEnabled(it) },
+                    onToggleAutoCatchMedia = { settingsRepo.setAutoCatchMediaEnabled(it) },
                     onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {
@@ -743,7 +749,16 @@ fun BrowserApp(
                         controller.isFullscreenCursorMode = false
                         controller.webChromeClient?.onHideCustomView()
                     },
-                    onRegisterKeyHandler = { handler -> controller.webFullscreenKeyHandler = handler }
+                    onRegisterKeyHandler = { handler -> controller.webFullscreenKeyHandler = handler },
+                    hasDetectedMedia = settings.builtInMediaPlayerEnabled && controller.detectedStreams.isNotEmpty(),
+                    onOpenNativePlayer = {
+                        controller.detectedStreams.firstOrNull()?.let { media ->
+                            controller.isVideoFullscreen = false
+                            controller.isFullscreenCursorMode = false
+                            controller.webChromeClient?.onHideCustomView()
+                            controller.launchMedia(media)
+                        }
+                    }
                 )
             }
 

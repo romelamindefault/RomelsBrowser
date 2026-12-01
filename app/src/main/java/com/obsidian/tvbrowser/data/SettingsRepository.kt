@@ -27,6 +27,7 @@ class SettingsRepository(context: Context) {
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
         val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
         val builtInMediaPlayer = prefs.getBoolean(KEY_BUILTIN_MEDIA_PLAYER, true)
+        val autoCatchMedia = prefs.getBoolean(KEY_AUTO_CATCH_MEDIA, false)
         return BrowserSettings(
             speedMode = speed,
             webpageBoostEnabled = webpageBoost,
@@ -34,7 +35,8 @@ class SettingsRepository(context: Context) {
             viewMode = viewMode,
             adblockEnabled = adblockEnabled,
             scriptletsEnabled = scriptletsEnabled,
-            builtInMediaPlayerEnabled = builtInMediaPlayer
+            builtInMediaPlayerEnabled = builtInMediaPlayer,
+            autoCatchMediaEnabled = autoCatchMedia
         )
     }
 
@@ -77,6 +79,11 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(builtInMediaPlayerEnabled = enabled)
     }
 
+    fun setAutoCatchMediaEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_CATCH_MEDIA, enabled).apply()
+        _settings.value = _settings.value.copy(autoCatchMediaEnabled = enabled)
+    }
+
     companion object {
         private const val PREFS_NAME = "obsidian_settings"
         private const val KEY_SPEED_MODE = "speed_mode"
@@ -86,5 +93,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
         private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
         private const val KEY_BUILTIN_MEDIA_PLAYER = "builtin_media_player"
+        private const val KEY_AUTO_CATCH_MEDIA = "auto_catch_media"
     }
 }

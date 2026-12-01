@@ -45,7 +45,8 @@ class MediaJsBridge(
         title: String,
         currentTimeSec: Double,
         tracksJson: String,
-        variantsJson: String = "[]"
+        variantsJson: String = "[]",
+        durationSec: Int = 0
     ): Boolean {
         val mediaKind = if (kind.equals("audio", ignoreCase = true)) MediaKind.AUDIO else MediaKind.VIDEO
         val subtitles = parseSubtitles(tracksJson)
@@ -86,6 +87,7 @@ class MediaJsBridge(
                 detected.copy(
                     subtitles = subtitles,
                     startPositionMs = startMs,
+                    durationSec = maxOf(detected.durationSec, durationSec),
                     detectedAtMs = System.currentTimeMillis()
                 )
             }
@@ -100,7 +102,8 @@ class MediaJsBridge(
                 sniffed?.copy(
                     title = title.trim().ifEmpty { sniffed.title },
                     subtitles = if (subtitles.isNotEmpty()) subtitles else sniffed.subtitles,
-                    startPositionMs = startMs
+                    startPositionMs = startMs,
+                    durationSec = maxOf(sniffed.durationSec, durationSec)
                 )
             }
 
@@ -121,15 +124,18 @@ class MediaJsBridge(
             emptyList()
         }
 
-        // Auto-upgrade from default lower-res stream (e.g. 720p) to master playlist or highest extracted quality (e.g. 4K)
+        // Auto-upgrade from default lower-res stream (e.g. 720p) only within the same registrable domain
         if (mediaKind == MediaKind.VIDEO &&
             !src.startsWith("blob:", ignoreCase = true) &&
             !resolved.isMasterPlaylist &&
             parsedVariants.isNotEmpty()
         ) {
-            val masterUpgrade = parsedVariants.firstOrNull { it.isMaster && it.url != resolved!!.url }
-            val bestResUpgrade = parsedVariants
-                .filter { it.url != resolved!!.url && it.height > resolved!!.qualityHeight }
+            val sameSiteVariants = parsedVariants.filter {
+                it.url != resolved!!.url && sameRegistrableDomain(it.url, resolved!!.url)
+            }
+            val masterUpgrade = sameSiteVariants.firstOrNull { it.isMaster }
+            val bestResUpgrade = sameSiteVariants
+                .filter { it.height > resolved!!.qualityHeight }
                 .maxByOrNull { it.height }
             val upgrade = masterUpgrade ?: bestResUpgrade
             if (upgrade != null) {
@@ -144,11 +150,15 @@ class MediaJsBridge(
             }
         }
 
-        val finalMedia = resolved.copy(variants = allVariants)
+        val finalMedia = resolved.copy(
+            variants = allVariants,
+            durationSec = maxOf(resolved.durationSec, durationSec)
+        )
         val updated = mediaRegistry.record(finalMedia)
         mainHandler.post { onStreamsUpdated(updated) }
 
         val now = System.currentTimeMillis()
+        if (mediaKind == MediaKind.VIDEO && durationSec in 1..45) return false
         if (!isAutoCatchEnabled() || now < suppressAutoCatchUntilMs) return false
 
         if (finalMedia.url == lastLaunchedUrl && now - lastLaunchedMs < 1500L) {
@@ -169,7 +179,8 @@ class MediaJsBridge(
         kind: String,
         title: String,
         tracksJson: String,
-        variantsJson: String = "[]"
+        variantsJson: String = "[]",
+        durationSec: Int = 0
     ) {
         if (!src.startsWith("http://", ignoreCase = true) &&
             !src.startsWith("https://", ignoreCase = true)
@@ -205,11 +216,23 @@ class MediaJsBridge(
             qualityHeight = inferredHeight
         )).copy(
             subtitles = subtitles,
+            durationSec = durationSec,
             variants = if (mediaKind == MediaKind.VIDEO) mediaRegistry.collectVideoVariants(parsedVariants) else emptyList()
         )
 
         val updated = mediaRegistry.record(media)
         mainHandler.post { onStreamsUpdated(updated) }
+    }
+
+    private fun sameRegistrableDomain(urlA: String, urlB: String): Boolean {
+        val h1 = UrlUtils.extractHost(urlA) ?: return false
+        val h2 = UrlUtils.extractHost(urlB) ?: return false
+        if (h1 == h2) return true
+        fun regDomain(host: String): String {
+            val parts = host.split('.')
+            return if (parts.size >= 2) "${parts[parts.size - 2]}.${parts[parts.size - 1]}" else host
+        }
+        return regDomain(h1) == regDomain(h2)
     }
 
     private fun parseVariants(

@@ -84,6 +84,7 @@ class UrlUtilsAndEs5ScriptsTest {
 
         assertTrue(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("isPreviewVideo"))
         assertTrue(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("extractVariantsJson"))
+        assertFalse(WebViewScripts.MEDIA_CATCHER_SCRIPT.contains("getElementsByTagName('script')"))
     }
 
     @Test

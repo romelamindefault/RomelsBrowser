@@ -1503,7 +1503,9 @@ fun WebFullscreenFallbackHud(
     onSkipAd: () -> Unit,
     onAction: (String) -> Unit,
     onExitFullscreen: () -> Unit,
-    onRegisterKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit
+    onRegisterKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit,
+    hasDetectedMedia: Boolean = false,
+    onOpenNativePlayer: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val speedMode = LocalSpeedMode.current
@@ -1715,6 +1717,18 @@ fun WebFullscreenFallbackHud(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (hasDetectedMedia && onOpenNativePlayer != null) {
+                            TvActionButton(
+                                label = "TV Player",
+                                focusScale = focusScale,
+                                onClick = {
+                                    controlsVisible = false
+                                    onOpenNativePlayer()
+                                },
+                                modifier = Modifier.width(104.dp),
+                                accent = true
+                            )
+                        }
                         TvActionButton(
                             label = "Skip Ad",
                             focusScale = focusScale,
@@ -1724,7 +1738,7 @@ fun WebFullscreenFallbackHud(
                                 interactionTick++
                             },
                             modifier = Modifier.width(96.dp),
-                            accent = true
+                            accent = !hasDetectedMedia || onOpenNativePlayer == null
                         )
                         TvActionButton(
                             label = "Cursor",

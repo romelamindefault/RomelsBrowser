@@ -37,6 +37,7 @@ data class DetectedMedia(
     val userAgent: String? = null,
     val subtitles: List<SubtitleTrackHint> = emptyList(),
     val startPositionMs: Long = 0L,
+    val durationSec: Int = 0,
     val qualityHeight: Int = 0,
     val qualityLabel: String? = null,
     val isMasterPlaylist: Boolean = false,
