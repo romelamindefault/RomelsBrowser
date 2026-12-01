@@ -1,5 +1,6 @@
 package com.obsidian.tvbrowser.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,14 +11,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +33,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,19 +71,69 @@ fun FavoritesPickerDialog(
     val speedMode = LocalSpeedMode.current
     val focusScale = speedFocusScale(speedMode)
     val addFocus = remember { FocusRequester() }
+    val closeFocus = remember { FocusRequester() }
+    val rowRequesters = remember(favorites.map { it.id }) {
+        favorites.map { Triple(FocusRequester(), FocusRequester(), FocusRequester()) }
+    }
+    val openedAtMs = remember { SystemClock.uptimeMillis() }
+    var lastFocusedTarget by remember { mutableStateOf<FocusRequester?>(null) }
+    var pendingFocusIndexAfterDelete by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(isActive, focusRecoveryTick) {
+    LaunchedEffect(isActive) {
         if (isActive) {
             withFrameNanos { }
-            runCatching { addFocus.requestFocus() }
+            val fallback = rowRequesters.firstOrNull()?.first ?: addFocus
+            val target = lastFocusedTarget ?: fallback
+            val ok = runCatching { target.requestFocus(); true }.getOrDefault(false)
+            if (!ok) {
+                runCatching { fallback.requestFocus() }
+            }
         }
     }
+
+    LaunchedEffect(focusRecoveryTick) {
+        if (isActive && focusRecoveryTick > 0) {
+            withFrameNanos { }
+            val fallback = rowRequesters.firstOrNull()?.first ?: addFocus
+            val target = lastFocusedTarget ?: fallback
+            val ok = runCatching { target.requestFocus(); true }.getOrDefault(false)
+            if (!ok) {
+                runCatching { fallback.requestFocus() }
+            }
+        }
+    }
+
+    LaunchedEffect(favorites.size) {
+        val targetIdx = pendingFocusIndexAfterDelete ?: return@LaunchedEffect
+        pendingFocusIndexAfterDelete = null
+        withFrameNanos { }
+        val nextTarget = rowRequesters.getOrNull(targetIdx.coerceAtMost(rowRequesters.lastIndex))?.first
+            ?: addFocus
+        lastFocusedTarget = nextTarget
+        runCatching { nextTarget.requestFocus() }
+    }
+
+    val firstOpenFocus = rowRequesters.firstOrNull()?.first
+    val firstDeleteFocus = rowRequesters.firstOrNull()?.third
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianColors.OverlayScrim)
-            .focusProperties { canFocus = isActive },
+            .focusProperties { canFocus = isActive }
+            .onPreviewKeyEvent { ev ->
+                val isConfirmKey = ev.key == Key.DirectionCenter ||
+                    ev.key == Key.Enter ||
+                    ev.key == Key.NumPadEnter
+                if (isConfirmKey &&
+                    ev.type == KeyEventType.KeyUp &&
+                    SystemClock.uptimeMillis() - openedAtMs < 300L
+                ) {
+                    true
+                } else {
+                    false
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -114,7 +172,14 @@ fun FavoritesPickerDialog(
                         onClick = onAddNew,
                         modifier = Modifier
                             .height(36.dp)
-                            .focusRequester(addFocus),
+                            .focusRequester(addFocus)
+                            .onFocusChanged { if (it.hasFocus) lastFocusedTarget = addFocus }
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                left = FocusRequester.Cancel
+                                right = closeFocus
+                                down = firstOpenFocus ?: FocusRequester.Cancel
+                            },
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                         colors = obsidianSurfaceColors(
@@ -151,7 +216,16 @@ fun FavoritesPickerDialog(
 
                     Surface(
                         onClick = onDismiss,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .focusRequester(closeFocus)
+                            .onFocusChanged { if (it.hasFocus) lastFocusedTarget = closeFocus }
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                left = addFocus
+                                right = FocusRequester.Cancel
+                                down = firstDeleteFocus ?: FocusRequester.Cancel
+                            },
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                         colors = obsidianSurfaceColors(),
@@ -179,12 +253,23 @@ fun FavoritesPickerDialog(
                     modifier = Modifier.padding(vertical = 28.dp)
                 )
             } else {
-                LazyColumn(
+                Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.height(336.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 336.dp)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    items(favorites, key = { it.id }) { fav ->
+                    favorites.forEachIndexed { index, fav ->
                         val badgeColor = ObsidianColors.FavoriteBadges[fav.accentIndex]
+                        val (openReq, editReq, deleteReq) = rowRequesters[index]
+                        val prevOpen = if (index > 0) rowRequesters[index - 1].first else addFocus
+                        val prevEdit = if (index > 0) rowRequesters[index - 1].second else addFocus
+                        val prevDelete = if (index > 0) rowRequesters[index - 1].third else closeFocus
+                        val nextOpen = rowRequesters.getOrNull(index + 1)?.first ?: FocusRequester.Cancel
+                        val nextEdit = rowRequesters.getOrNull(index + 1)?.second ?: FocusRequester.Cancel
+                        val nextDelete = rowRequesters.getOrNull(index + 1)?.third ?: FocusRequester.Cancel
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -193,7 +278,16 @@ fun FavoritesPickerDialog(
                             Surface(
                                 onClick = { onSelect(fav) },
                                 onLongClick = { onEdit(fav) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(openReq)
+                                    .onFocusChanged { if (it.hasFocus) lastFocusedTarget = openReq }
+                                    .focusProperties {
+                                        up = prevOpen
+                                        down = nextOpen
+                                        left = FocusRequester.Cancel
+                                        right = editReq
+                                    },
                                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
                                 scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                                 colors = obsidianSurfaceColors(
@@ -245,7 +339,16 @@ fun FavoritesPickerDialog(
 
                             Surface(
                                 onClick = { onEdit(fav) },
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .focusRequester(editReq)
+                                    .onFocusChanged { if (it.hasFocus) lastFocusedTarget = editReq }
+                                    .focusProperties {
+                                        up = prevEdit
+                                        down = nextEdit
+                                        left = openReq
+                                        right = deleteReq
+                                    },
                                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
                                 scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                                 colors = obsidianSurfaceColors(
@@ -265,8 +368,20 @@ fun FavoritesPickerDialog(
                             }
 
                             Surface(
-                                onClick = { onDelete(fav) },
-                                modifier = Modifier.size(44.dp),
+                                onClick = {
+                                    pendingFocusIndexAfterDelete = index
+                                    onDelete(fav)
+                                },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .focusRequester(deleteReq)
+                                    .onFocusChanged { if (it.hasFocus) lastFocusedTarget = deleteReq }
+                                    .focusProperties {
+                                        up = prevDelete
+                                        down = nextDelete
+                                        left = editReq
+                                        right = FocusRequester.Cancel
+                                    },
                                 shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
                                 scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                                 colors = obsidianSurfaceColors(
@@ -306,23 +421,59 @@ fun AddEditFavoriteDialog(
     val isEditingExisting = favorite != null
     val speedMode = LocalSpeedMode.current
     val focusScale = speedFocusScale(speedMode)
+    val titleFocus = remember { FocusRequester() }
     val urlFocus = remember { FocusRequester() }
     val saveFocus = remember { FocusRequester() }
+    val cancelFocus = remember { FocusRequester() }
+    val moveEarlierFocus = remember { FocusRequester() }
+    val moveLaterFocus = remember { FocusRequester() }
+    val deleteFocus = remember { FocusRequester() }
+
+    val openedAtMs = remember(favorite?.id) { SystemClock.uptimeMillis() }
+    var lastFocusedTarget by remember(favorite?.id) { mutableStateOf<FocusRequester?>(null) }
+
+    fun canConfirmAction(): Boolean = SystemClock.uptimeMillis() - openedAtMs >= 350L
 
     var titleText by remember(favorite?.id) { mutableStateOf(favorite?.title ?: "") }
     var urlText by remember(favorite?.id) { mutableStateOf(favorite?.url ?: "") }
     var validationError by remember(favorite?.id) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(favorite?.id, focusRecoveryTick) {
+    LaunchedEffect(favorite?.id) {
         withFrameNanos { }
-        val target = if (isEditingExisting) saveFocus else urlFocus
+        val target = if (isEditingExisting) titleFocus else urlFocus
+        lastFocusedTarget = target
         runCatching { target.requestFocus() }
+    }
+
+    LaunchedEffect(focusRecoveryTick) {
+        if (focusRecoveryTick > 0) {
+            withFrameNanos { }
+            val fallback = if (isEditingExisting) titleFocus else urlFocus
+            val target = lastFocusedTarget ?: fallback
+            val ok = runCatching { target.requestFocus(); true }.getOrDefault(false)
+            if (!ok) {
+                runCatching { fallback.requestFocus() }
+            }
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianColors.OverlayScrim),
+            .background(ObsidianColors.OverlayScrim)
+            .onPreviewKeyEvent { ev ->
+                val isConfirmKey = ev.key == Key.DirectionCenter ||
+                    ev.key == Key.Enter ||
+                    ev.key == Key.NumPadEnter
+                if (isConfirmKey &&
+                    ev.type == KeyEventType.KeyUp &&
+                    SystemClock.uptimeMillis() - openedAtMs < 400L
+                ) {
+                    true
+                } else {
+                    false
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -352,11 +503,20 @@ fun AddEditFavoriteDialog(
                 onValueChange = { titleText = it },
                 placeholder = "Site name (optional, e.g. YouTube)",
                 focusScale = focusScale,
+                surfaceFocusRequester = titleFocus,
                 singleLine = true,
                 height = 44.dp,
                 imeAction = ImeAction.Done,
                 onRegisterTextExit = onRegisterTextExit,
-                modifier = Modifier.fillMaxWidth()
+                onFocused = { lastFocusedTarget = titleFocus },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusProperties {
+                        up = FocusRequester.Cancel
+                        down = urlFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
             )
 
             Text(
@@ -380,7 +540,15 @@ fun AddEditFavoriteDialog(
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Done,
                 onRegisterTextExit = onRegisterTextExit,
-                modifier = Modifier.fillMaxWidth()
+                onFocused = { lastFocusedTarget = urlFocus },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusProperties {
+                        up = titleFocus
+                        down = saveFocus
+                        left = FocusRequester.Cancel
+                        right = FocusRequester.Cancel
+                    }
             )
 
             if (validationError != null) {
@@ -399,6 +567,7 @@ fun AddEditFavoriteDialog(
                     label = if (isEditingExisting) "Save Changes" else "Add Shortcut",
                     focusScale = focusScale,
                     onClick = {
+                        if (!canConfirmAction()) return@TvActionButton
                         if (urlText.trim().isEmpty()) {
                             validationError = "Please enter a website URL."
                         } else {
@@ -408,14 +577,49 @@ fun AddEditFavoriteDialog(
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(saveFocus),
+                        .focusRequester(saveFocus)
+                        .onFocusChanged { if (it.hasFocus) lastFocusedTarget = saveFocus }
+                        .focusProperties {
+                            up = urlFocus
+                            left = FocusRequester.Cancel
+                            right = cancelFocus
+                            down = if (isEditingExisting && onMoveEarlier != null) {
+                                moveEarlierFocus
+                            } else if (isEditingExisting && onMoveLater != null) {
+                                moveLaterFocus
+                            } else if (isEditingExisting && onDelete != null) {
+                                deleteFocus
+                            } else {
+                                FocusRequester.Cancel
+                            }
+                        },
                     accent = true
                 )
                 TvActionButton(
                     label = "Cancel",
                     focusScale = focusScale,
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
+                    onClick = {
+                        if (!canConfirmAction()) return@TvActionButton
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(cancelFocus)
+                        .onFocusChanged { if (it.hasFocus) lastFocusedTarget = cancelFocus }
+                        .focusProperties {
+                            up = urlFocus
+                            left = saveFocus
+                            right = FocusRequester.Cancel
+                            down = if (isEditingExisting && onDelete != null) {
+                                deleteFocus
+                            } else if (isEditingExisting && onMoveLater != null) {
+                                moveLaterFocus
+                            } else if (isEditingExisting && onMoveEarlier != null) {
+                                moveEarlierFocus
+                            } else {
+                                FocusRequester.Cancel
+                            }
+                        }
                 )
             }
 
@@ -428,16 +632,44 @@ fun AddEditFavoriteDialog(
                         TvActionButton(
                             label = "Move Earlier",
                             focusScale = focusScale,
-                            onClick = onMoveEarlier,
-                            modifier = Modifier.weight(1f)
+                            onClick = {
+                                if (!canConfirmAction()) return@TvActionButton
+                                onMoveEarlier()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(moveEarlierFocus)
+                                .onFocusChanged { if (it.hasFocus) lastFocusedTarget = moveEarlierFocus }
+                                .focusProperties {
+                                    up = saveFocus
+                                    down = FocusRequester.Cancel
+                                    left = FocusRequester.Cancel
+                                    right = when {
+                                        onMoveLater != null -> moveLaterFocus
+                                        onDelete != null -> deleteFocus
+                                        else -> FocusRequester.Cancel
+                                    }
+                                }
                         )
                     }
                     if (onMoveLater != null) {
                         TvActionButton(
                             label = "Move Later",
                             focusScale = focusScale,
-                            onClick = onMoveLater,
-                            modifier = Modifier.weight(1f)
+                            onClick = {
+                                if (!canConfirmAction()) return@TvActionButton
+                                onMoveLater()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(moveLaterFocus)
+                                .onFocusChanged { if (it.hasFocus) lastFocusedTarget = moveLaterFocus }
+                                .focusProperties {
+                                    up = saveFocus
+                                    down = FocusRequester.Cancel
+                                    left = if (onMoveEarlier != null) moveEarlierFocus else FocusRequester.Cancel
+                                    right = if (onDelete != null) deleteFocus else FocusRequester.Cancel
+                                }
                         )
                     }
                     if (onDelete != null) {
@@ -445,10 +677,24 @@ fun AddEditFavoriteDialog(
                             label = "Delete",
                             focusScale = focusScale,
                             onClick = {
+                                if (!canConfirmAction()) return@TvActionButton
                                 onDelete()
                                 onDismiss()
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(deleteFocus)
+                                .onFocusChanged { if (it.hasFocus) lastFocusedTarget = deleteFocus }
+                                .focusProperties {
+                                    up = cancelFocus
+                                    down = FocusRequester.Cancel
+                                    left = when {
+                                        onMoveLater != null -> moveLaterFocus
+                                        onMoveEarlier != null -> moveEarlierFocus
+                                        else -> FocusRequester.Cancel
+                                    }
+                                    right = FocusRequester.Cancel
+                                },
                             danger = true
                         )
                     }
