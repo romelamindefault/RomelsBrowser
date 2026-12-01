@@ -144,4 +144,50 @@ class AdblockParserAndMatcherTest {
             rules
         )
     }
+
+    @Test
+    fun compactDomainSet_handlesLargeVolumeAndSubdomainsWithLowRam() {
+        val builder = CompactDomainSet.Builder(1024)
+        for (i in 0 until 100_000) {
+            builder.add("ad-$i.tracker.net")
+        }
+        val set = builder.build()
+
+        assertEquals(100_000, set.size)
+        assertTrue(set.matchesHost("ad-0.tracker.net"))
+        assertTrue(set.matchesHost("sub.ad-99999.tracker.net"))
+        assertTrue(set.matchesHost("SUB.AD-42.TRACKER.NET"))
+        assertFalse(set.matchesHost("ad-100001.tracker.net"))
+        assertFalse(set.matchesHost("tracker.net"))
+    }
+
+    @Test
+    fun parseScriptletRules_extractsUboAndAdguardAndMatchesSubdomains() {
+        val rules = """
+            ! Comment
+            youtube.com##+js(json-prune, adPlacements playerAds)
+            m.youtube.com,www.youtube.com##+js(set, ytInitialPlayerResponse.adSlots, undefined)
+            stream.example.com#%#//scriptlet('prevent-window-open', 'popunder')
+            stream.example.com#%#//scriptlet('aopr', 'adblockCheck')
+            stream.example.com#@%#//scriptlet('set-constant', 'ignoredException', '1')
+            example.com##+js(unsupported-foo, bar)
+            ##+js(set, globalShouldBeIgnored, 1)
+            youtube.com##.ytd-ad-slot-renderer
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        val mobileYtRules = snapshot.getScriptletsForHost("m.youtube.com")
+        assertEquals(2, mobileYtRules.size)
+        assertTrue(mobileYtRules.any { it.name == "set-constant" && it.args == listOf("ytInitialPlayerResponse.adSlots", "undefined") })
+        assertTrue(mobileYtRules.any { it.name == "json-prune" && it.args == listOf("adPlacements playerAds") })
+
+        val streamRules = snapshot.getScriptletsForHost("cdn.stream.example.com")
+        assertEquals(2, streamRules.size)
+        assertTrue(streamRules.any { it.name == "prevent-window-open" && it.args == listOf("popunder") })
+        assertTrue(streamRules.any { it.name == "abort-on-property-read" && it.args == listOf("adblockCheck") })
+
+        assertTrue(snapshot.getScriptletsForHost("example.com").isEmpty())
+        assertTrue(snapshot.getCosmeticCss("youtube.com").contains(".ytd-ad-slot-renderer"))
+    }
 }

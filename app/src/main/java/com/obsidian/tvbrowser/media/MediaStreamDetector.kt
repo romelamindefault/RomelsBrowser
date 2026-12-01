@@ -26,6 +26,38 @@ object MediaStreamDetector {
         "mp3", "m4a", "aac", "ogg", "opus", "flac", "wav"
     )
 
+    private val AD_HOST_OR_PATH_HINTS = listOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "imasdk.googleapis.com",
+        "adservice.google.",
+        "amazon-adsystem.com",
+        "adnxs.com",
+        "spotxchange.com",
+        "springserve.com",
+        "pubmatic.com",
+        "rubiconproject.com",
+        "openx.net",
+        "/vast",
+        "/vpaid",
+        "/preroll",
+        "/midroll",
+        "/ad_break",
+        "/adserver",
+        "ad_type=",
+        "adformat=",
+        "&oad="
+    )
+
+    fun isLikelyAdUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.US)
+        for (i in AD_HOST_OR_PATH_HINTS.indices) {
+            if (lower.contains(AD_HOST_OR_PATH_HINTS[i])) return true
+        }
+        return false
+    }
+
     fun detectFromUrl(
         url: String,
         pageUrl: String?,
@@ -37,6 +69,8 @@ object MediaStreamDetector {
         ) {
             return null
         }
+
+        if (isLikelyAdUrl(url)) return null
 
         val lower = url.lowercase(Locale.US)
         val pathPart = lower.substringBefore('?').substringBefore('#')

@@ -4,12 +4,13 @@ import java.util.Locale
 
 class AdblockRuleBuilder {
 
-    private val blockedDomains = HashSet<String>(4096)
-    private val allowedDomains = HashSet<String>(256)
+    private val blockedDomains = CompactDomainSet.Builder(4096)
+    private val allowedDomains = CompactDomainSet.Builder(256)
     private val blockedPatterns = LinkedHashSet<String>(512)
     private val allowedPatterns = LinkedHashSet<String>(128)
     private val globalCosmetic = LinkedHashSet<String>(256)
     private val domainCosmetic = HashMap<String, LinkedHashSet<String>>(256)
+    private val domainScriptlets = HashMap<String, LinkedHashSet<ScriptletRule>>(128)
 
     fun parseText(content: String): AdblockRuleBuilder {
         content.lineSequence().forEach { parseLine(it) }
@@ -21,19 +22,39 @@ class AdblockRuleBuilder {
         if (line.isEmpty()) return
         if (line.startsWith("!") || line.startsWith("[Adblock", ignoreCase = true)) return
 
+        // AdGuard scriptlet injection: domain1,domain2#%#//scriptlet('name', 'arg1', ...)
+        if (line.contains("#@%#")) return
+        val adgScriptletIdx = line.indexOf("#%#//scriptlet(")
+        if (adgScriptletIdx > 0 && line.endsWith(")")) {
+            val domainPart = line.substring(0, adgScriptletIdx).trim()
+            val body = line.substring(adgScriptletIdx + "#%#//scriptlet(".length, line.length - 1).trim()
+            parseScriptletRule(domainPart, body)
+            return
+        }
+
         // Cosmetic element hiding: ##selector or domain1,domain2##selector
-        // Skip unsupported extended/exception/scriptlet selectors (#@#, #?#, #%#, ##+js)
+        // Also parse uBlock Origin scriptlet rules: domain1,domain2##+js(name, args...)
         val cosmeticIdx = line.indexOf("##")
         if (cosmeticIdx >= 0) {
             if (line.contains("#@#") || line.contains("#?#") || line.contains("#%#")) return
             val selector = line.substring(cosmeticIdx + 2).trim()
+            if (selector.startsWith("+js(") && selector.endsWith(")")) {
+                val domainPart = line.substring(0, cosmeticIdx).trim()
+                if (domainPart.isNotEmpty()) {
+                    val body = selector.substring(4, selector.length - 1).trim()
+                    parseScriptletRule(domainPart, body)
+                }
+                return
+            }
             if (selector.isEmpty() || selector.startsWith("+js(") || selector.startsWith("-abp-")) return
             if (selector.length > 240) return
 
             val domainPart = line.substring(0, cosmeticIdx).trim()
             if (domainPart.isEmpty()) {
-                globalCosmetic.add(selector)
-            } else {
+                if (globalCosmetic.size < MAX_GLOBAL_COSMETIC) {
+                    globalCosmetic.add(selector)
+                }
+            } else if (domainCosmetic.size < MAX_DOMAIN_COSMETIC_ENTRIES) {
                 val domains = domainPart.split(',')
                 for (rawDom in domains) {
                     val dom = rawDom.trim().lowercase(Locale.US)
@@ -137,7 +158,11 @@ class AdblockRuleBuilder {
             // Convert ||domain/path^ or ||domain^/path to URL pattern
             val normalizedPattern = body.trimEnd('^').replace("^", "/")
             if (normalizedPattern.length >= 3) {
-                if (isException) allowedPatterns.add(normalizedPattern) else blockedPatterns.add(normalizedPattern)
+                if (isException) {
+                    allowedPatterns.add(normalizedPattern)
+                } else if (blockedPatterns.size < MAX_BLOCKED_PATTERNS) {
+                    blockedPatterns.add(normalizedPattern)
+                }
             }
             return
         }
@@ -154,8 +179,94 @@ class AdblockRuleBuilder {
         // URL substring or wildcard pattern (e.g. /ads/banner, doubleclick.net/pagead, *adserver*)
         val cleanPattern = trimmedRule.replace("^", "/")
         if (cleanPattern.length >= 4 && !cleanPattern.all { it == '*' || it == '/' }) {
-            if (isException) allowedPatterns.add(cleanPattern) else blockedPatterns.add(cleanPattern)
+            if (isException) {
+                allowedPatterns.add(cleanPattern)
+            } else if (blockedPatterns.size < MAX_BLOCKED_PATTERNS) {
+                blockedPatterns.add(cleanPattern)
+            }
         }
+    }
+
+    private fun parseScriptletRule(domainPart: String, body: String) {
+        if (domainPart.isEmpty() || body.isEmpty()) return
+        val tokens = splitScriptletArgs(body)
+        if (tokens.isEmpty()) return
+        val normalizedName = normalizeScriptletName(tokens[0]) ?: return
+        val args = if (tokens.size > 1) tokens.subList(1, tokens.size) else emptyList()
+        if (args.any { it.length > 240 }) return
+
+        val rule = ScriptletRule(name = normalizedName, args = args)
+        val domains = domainPart.split(',')
+        for (rawDom in domains) {
+            val dom = rawDom.trim().lowercase(Locale.US)
+            if (dom.isEmpty() || dom.startsWith("~") || !isValidDomain(dom)) continue
+            if (!domainScriptlets.containsKey(dom) && domainScriptlets.size >= MAX_DOMAIN_SCRIPTLET_DOMAINS) {
+                continue
+            }
+            val bucket = domainScriptlets.getOrPut(dom) { LinkedHashSet() }
+            if (bucket.size < MAX_SCRIPTLETS_PER_DOMAIN) {
+                bucket.add(rule)
+            }
+        }
+    }
+
+    private fun normalizeScriptletName(rawName: String): String? {
+        val clean = rawName.trim().lowercase(Locale.US).removeSuffix(".js")
+        return when (clean) {
+            "json-prune", "ubo-json-prune", "json-prune-fetch-response", "json-prune-xhr-response" -> "json-prune"
+            "set", "set-constant" -> "set-constant"
+            "aopr", "abort-on-property-read" -> "abort-on-property-read"
+            "nowoif", "no-window-open-if", "prevent-window-open", "window.open-defuser" -> "prevent-window-open"
+            else -> null
+        }
+    }
+
+    private fun splitScriptletArgs(body: String): List<String> {
+        val result = ArrayList<String>(4)
+        val current = StringBuilder()
+        var quoteChar: Char? = null
+        var escaped = false
+        for (i in body.indices) {
+            val c = body[i]
+            if (escaped) {
+                current.append(c)
+                escaped = false
+                continue
+            }
+            if (c == '\\' && quoteChar != null) {
+                escaped = true
+                continue
+            }
+            if (quoteChar != null) {
+                if (c == quoteChar) {
+                    quoteChar = null
+                } else {
+                    current.append(c)
+                }
+                continue
+            }
+            if (c == '\'' || c == '"') {
+                if (current.isBlank()) {
+                    current.clear()
+                    quoteChar = c
+                    continue
+                }
+            }
+            if (c == ',') {
+                val item = current.toString().trim()
+                if (item.isNotEmpty() || result.isNotEmpty()) {
+                    result.add(item)
+                }
+                current.clear()
+            } else {
+                current.append(c)
+            }
+        }
+        val tail = current.toString().trim()
+        if (tail.isNotEmpty()) {
+            result.add(tail)
+        }
+        return result
     }
 
     fun build(): AdblockSnapshot {
@@ -163,17 +274,28 @@ class AdblockRuleBuilder {
         for ((k, v) in domainCosmetic) {
             domainMap[k] = v.toList()
         }
+        val scriptletMap = HashMap<String, List<ScriptletRule>>(domainScriptlets.size)
+        for ((k, v) in domainScriptlets) {
+            scriptletMap[k] = v.toList()
+        }
         return AdblockSnapshot(
-            blockedDomains = blockedDomains.toHashSet(),
-            allowedDomains = allowedDomains.toHashSet(),
+            blockedDomains = blockedDomains.build(),
+            allowedDomains = allowedDomains.build(),
             blockedPatterns = blockedPatterns.toList(),
             allowedPatterns = allowedPatterns.toList(),
             globalCosmeticSelectors = globalCosmetic.toList(),
-            domainCosmeticSelectors = domainMap
+            domainCosmeticSelectors = domainMap,
+            domainScriptlets = scriptletMap
         )
     }
 
     companion object {
+        private const val MAX_BLOCKED_PATTERNS = 25_000
+        private const val MAX_GLOBAL_COSMETIC = 1_500
+        private const val MAX_DOMAIN_COSMETIC_ENTRIES = 12_000
+        private const val MAX_DOMAIN_SCRIPTLET_DOMAINS = 4_000
+        private const val MAX_SCRIPTLETS_PER_DOMAIN = 20
+
         private val IGNORED_HOSTS = setOf(
             "localhost",
             "localhost.localdomain",

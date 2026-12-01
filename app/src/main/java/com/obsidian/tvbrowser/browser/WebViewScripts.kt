@@ -116,12 +116,81 @@ object WebViewScripts {
             "})();"
     }
 
+    fun buildSetAdblockEnabledScript(enabled: Boolean): String {
+        val flag = if (enabled) "true" else "false"
+        return "(function(){try{window.__romelsAdblockEnabled=$flag;}catch(e){}})();"
+    }
+
+    const val AD_SKIP_HELPER_SCRIPT: String =
+        "(function(){" +
+            "try{" +
+            "if(typeof window.__romelsAdblockEnabled==='undefined'){window.__romelsAdblockEnabled=true;}" +
+            "if(window.__romelsAdSkipInstalled){return;}" +
+            "window.__romelsAdSkipInstalled=true;" +
+            "var skipSel='.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.videoAdUiSkipButton,.ima-skip-button,.vjs-skip-button,[class*=\"skip-ad\"],[class*=\"skip_ad\"],[id*=\"skip-ad\"]';" +
+            "var overlaySel='.ytp-ad-overlay-container,.ytp-ad-message-container';" +
+            "setInterval(function(){" +
+            "try{" +
+            "if(!window.__romelsAdblockEnabled){return;}" +
+            "var ovs=document.querySelectorAll(overlaySel);" +
+            "for(var i=0;i<ovs.length;i++){ovs[i].style.display='none';}" +
+            "var btns=document.querySelectorAll(skipSel);" +
+            "for(var j=0;j<btns.length;j++){" +
+            "var b=btns[j];" +
+            "if(b&&!b.disabled){" +
+            "var r=b.getBoundingClientRect();" +
+            "if(r&&r.width>0&&r.height>0){b.click();break;}" +
+            "}" +
+            "}" +
+            "}catch(e){}" +
+            "},850);" +
+            "}catch(e){}" +
+            "})();"
+
+    const val SKIP_AD_NOW_SCRIPT: String =
+        "(function(){" +
+            "try{" +
+            "var skipSel='.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.videoAdUiSkipButton,.ima-skip-button,.vjs-skip-button,[class*=\"skip-ad\"],[class*=\"skip_ad\"],[id*=\"skip-ad\"]';" +
+            "var btns=document.querySelectorAll(skipSel);" +
+            "for(var i=0;i<btns.length;i++){" +
+            "var b=btns[i];" +
+            "if(b&&!b.disabled){" +
+            "var r=b.getBoundingClientRect();" +
+            "if(r&&r.width>0&&r.height>0){b.click();return 'clicked';}" +
+            "}" +
+            "}" +
+            "var cands=document.querySelectorAll('button,a,[role=\"button\"]');" +
+            "for(var j=0;j<cands.length;j++){" +
+            "var el=cands[j];" +
+            "var txt=(el.textContent||'').replace(/\\s+/g,' ').trim().toLowerCase();" +
+            "if(txt==='skip'||txt==='skip ad'||txt==='skip ads'||(txt.indexOf('skip ad')===0&&txt.length<=20)){" +
+            "var r2=el.getBoundingClientRect();" +
+            "if(r2&&r2.width>0&&r2.height>0){el.click();return 'clicked';}" +
+            "}" +
+            "}" +
+            "return 'none';" +
+            "}catch(e){return 'none';}" +
+            "})();"
+
     const val MEDIA_CATCHER_SCRIPT: String =
         "(function(){" +
             "try{" +
             "if(typeof window.__romelsAutoCatch==='undefined'){window.__romelsAutoCatch=true;}" +
             "if(window.__romelsMediaHooked){return;}" +
             "window.__romelsMediaHooked=true;" +
+            "function isAdElement(el){" +
+            "try{" +
+            "var cur=el;" +
+            "var depth=0;" +
+            "while(cur&&depth<8){" +
+            "var cls=(cur.className&&typeof cur.className==='string')?cur.className.toLowerCase():'';" +
+            "if(cls.indexOf('ad-showing')>=0||cls.indexOf('ad-interrupting')>=0||cls.indexOf('ima-ad')>=0||cls.indexOf('video-ads')>=0){return true;}" +
+            "cur=cur.parentElement;" +
+            "depth++;" +
+            "}" +
+            "}catch(e){}" +
+            "return false;" +
+            "}" +
             "function getMediaSrc(el){" +
             "var s=el.currentSrc||el.src||'';" +
             "if(!s&&el.querySelectorAll){" +
@@ -151,6 +220,7 @@ object WebViewScripts {
             "if(!window.__romelsMediaBridge){return;}" +
             "var tag=(el.tagName||'').toLowerCase();" +
             "if(tag!=='video'&&tag!=='audio'){return;}" +
+            "if(isAdElement(el)){return;}" +
             "var src=getMediaSrc(el);" +
             "if(!src){return;}" +
             "var tracks=getTracksJson(el);" +
@@ -178,6 +248,7 @@ object WebViewScripts {
             "var els=document.querySelectorAll('video,audio');" +
             "for(var i=0;i<els.length;i++){" +
             "var el=els[i];" +
+            "if(isAdElement(el)){continue;}" +
             "var src=getMediaSrc(el);" +
             "if(src&&(src.indexOf('http://')===0||src.indexOf('https://')===0)){" +
             "var tag=(el.tagName||'').toLowerCase();" +

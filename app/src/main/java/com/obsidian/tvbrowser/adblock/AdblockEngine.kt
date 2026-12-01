@@ -41,8 +41,9 @@ class AdblockEngine(private val repository: AdblockRepository) {
 
         for (entry in repository.lists.value) {
             if (!entry.enabled) continue
-            val cached = repository.readCachedText(entry.id) ?: continue
-            builder.parseText(cached)
+            repository.forEachCachedLine(entry.id) { line ->
+                builder.parseLine(line)
+            }
         }
 
         val custom = repository.customRules.value
@@ -81,6 +82,8 @@ class AdblockEngine(private val repository: AdblockRepository) {
     }
 
     fun getCosmeticCss(pageHost: String?): String = snapshot.getCosmeticCss(pageHost)
+
+    fun getScriptletsForHost(pageHost: String?): List<ScriptletRule> = snapshot.getScriptletsForHost(pageHost)
 
     fun shutdown() {
         executor.shutdownNow()

@@ -23,12 +23,14 @@ class SettingsRepository(context: Context) {
         val webpageBoost = prefs.getBoolean(KEY_WEBPAGE_BOOST, boostDefault)
         val searchEngine = SearchEngine.fromKey(prefs.getString(KEY_SEARCH_ENGINE, SearchEngine.DUCKDUCKGO.key))
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
+        val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
         val builtInMediaPlayer = prefs.getBoolean(KEY_BUILTIN_MEDIA_PLAYER, true)
         return BrowserSettings(
             speedMode = speed,
             webpageBoostEnabled = webpageBoost,
             searchEngine = searchEngine,
             adblockEnabled = adblockEnabled,
+            scriptletsEnabled = scriptletsEnabled,
             builtInMediaPlayerEnabled = builtInMediaPlayer
         )
     }
@@ -57,6 +59,11 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(adblockEnabled = enabled)
     }
 
+    fun setScriptletsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SCRIPTLETS_ENABLED, enabled).apply()
+        _settings.value = _settings.value.copy(scriptletsEnabled = enabled)
+    }
+
     fun setBuiltInMediaPlayerEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BUILTIN_MEDIA_PLAYER, enabled).apply()
         _settings.value = _settings.value.copy(builtInMediaPlayerEnabled = enabled)
@@ -68,6 +75,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_WEBPAGE_BOOST = "webpage_boost"
         private const val KEY_SEARCH_ENGINE = "search_engine"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
+        private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
         private const val KEY_BUILTIN_MEDIA_PLAYER = "builtin_media_player"
     }
 }

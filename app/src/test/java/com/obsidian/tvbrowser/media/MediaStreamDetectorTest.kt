@@ -3,6 +3,7 @@ package com.obsidian.tvbrowser.media
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaStreamDetectorTest {
@@ -84,5 +85,19 @@ class MediaStreamDetectorTest {
         assertEquals(3, all.size)
         assertEquals(StreamFormat.HLS, registry.bestVideoStream()?.format)
         assertEquals("https://ex.com/master.m3u8", registry.bestStream()?.url)
+    }
+
+    @Test
+    fun detectFromUrl_ignoresAdAndPrerollStreams() {
+        val adUrls = listOf(
+            "https://pubads.g.doubleclick.net/gampad/ads.mp4",
+            "https://cdn.example.com/ads/preroll/promo.mp4",
+            "https://imasdk.googleapis.com/video/clip.m3u8",
+            "https://video.example.com/stream.mp4?ad_type=video"
+        )
+        for (url in adUrls) {
+            assertTrue("Expected ad detection for $url", MediaStreamDetector.isLikelyAdUrl(url))
+            assertNull("Expected null for ad stream $url", MediaStreamDetector.detectFromUrl(url, null, null, null))
+        }
     }
 }

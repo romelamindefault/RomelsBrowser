@@ -1,0 +1,412 @@
+package com.obsidian.tvbrowser.adblock
+
+import com.obsidian.tvbrowser.browser.WebViewScripts
+import java.util.Locale
+
+/**
+ * Strict ES5-only scriptlet injection builder for blocking video ads (VAST/IMA tags,
+ * YouTube ad placements, ad pop-ups, and parsed uBO/AdGuard filter list scriptlets)
+ * without interfering with actual media playback.
+ */
+object ScriptletEngine {
+
+    private const val VAST_EMPTY_XML = "\u003CVAST version=\"3.0\"\u003E\u003C/VAST\u003E"
+
+    private const val YT_AD_HIDE_CSS =
+        ".video-ads,.ytp-ad-module,.ytp-ad-overlay-container,.ytp-ad-action-interstitial," +
+            "ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer," +
+            "ytm-promoted-sparkles-web-renderer,ytm-companion-slot-renderer," +
+            "ytd-companion-slot-renderer,#player-ads{display:none!important;}"
+
+    fun isYouTubeHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        val lower = host.lowercase(Locale.US).trimEnd('.')
+        return lower == "youtube.com" ||
+            lower.endsWith(".youtube.com") ||
+            lower == "youtu.be" ||
+            lower == "youtube-nocookie.com" ||
+            lower.endsWith(".youtube-nocookie.com")
+    }
+
+    fun buildScriptletBundle(pageHost: String?, customRules: List<ScriptletRule>): String {
+        val sb = StringBuilder(4096)
+        sb.append("(function(){try{")
+        appendCoreBootScript(sb)
+        if (isYouTubeHost(pageHost)) {
+            appendYouTubeAdScriptlet(sb)
+        }
+        for (i in customRules.indices) {
+            appendCustomRule(sb, customRules[i])
+        }
+        sb.append("}catch(e){}})();")
+        return sb.toString()
+    }
+
+    private fun appendCoreBootScript(sb: StringBuilder) {
+        val escapedVast = WebViewScripts.escapeForJsSingleQuotedString(VAST_EMPTY_XML)
+        sb.append(
+            "if(!window.__obsScriptletBoot){" +
+                "window.__obsScriptletBoot=true;" +
+                "window.__obsAppliedRules={};" +
+                "window.__obsJsonPruners=[];" +
+                "window.__obsDelPath=function(obj,path){" +
+                "try{" +
+                "if(!obj||typeof obj!=='object'||!path){return;}" +
+                "var parts=path.split('.');" +
+                "function step(cur,idx){" +
+                "if(!cur||typeof cur!=='object'||idx>=parts.length){return;}" +
+                "var key=parts[idx];" +
+                "if(key==='[]'&&cur instanceof Array){" +
+                "for(var i=0;i<cur.length;i++){step(cur[i],idx+1);}" +
+                "return;" +
+                "}" +
+                "if(idx===parts.length-1){" +
+                "try{delete cur[key];}catch(e){}" +
+                "}else if(cur[key]&&typeof cur[key]==='object'){" +
+                "step(cur[key],idx+1);" +
+                "}" +
+                "}" +
+                "step(obj,0);" +
+                "}catch(e){}" +
+                "};" +
+                "window.__obsHasPath=function(obj,path){" +
+                "try{" +
+                "if(!obj||typeof obj!=='object'||!path){return false;}" +
+                "var parts=path.split('.');" +
+                "var cur=obj;" +
+                "for(var i=0;i<parts.length;i++){" +
+                "if(!cur||typeof cur!=='object'){return false;}" +
+                "if(!(parts[i] in cur)){return false;}" +
+                "cur=cur[parts[i]];" +
+                "}" +
+                "return true;" +
+                "}catch(e){return false;}" +
+                "};" +
+                "window.__obsRunPruners=function(data){" +
+                "try{" +
+                "if(!data||typeof data!=='object'){return data;}" +
+                "var list=window.__obsJsonPruners;" +
+                "for(var i=0;i<list.length;i++){list[i](data);}" +
+                "}catch(e){}" +
+                "return data;" +
+                "};" +
+                "try{" +
+                "var origParse=JSON.parse;" +
+                "if(typeof origParse==='function'&&!origParse.__obsWrapped){" +
+                "var wrappedParse=function(){" +
+                "var res=origParse.apply(JSON,arguments);" +
+                "return window.__obsRunPruners(res);" +
+                "};" +
+                "wrappedParse.__obsWrapped=true;" +
+                "JSON.parse=wrappedParse;" +
+                "}" +
+                "}catch(e){}" +
+                "try{" +
+                "if(window.Response&&Response.prototype&&typeof Response.prototype.json==='function'&&!Response.prototype.json.__obsWrapped){" +
+                "var origRespJson=Response.prototype.json;" +
+                "var wrappedRespJson=function(){" +
+                "return origRespJson.apply(this,arguments).then(function(data){" +
+                "return window.__obsRunPruners(data);" +
+                "});" +
+                "};" +
+                "wrappedRespJson.__obsWrapped=true;" +
+                "Response.prototype.json=wrappedRespJson;" +
+                "}" +
+                "}catch(e){}" +
+                "function isAdTagUrl(raw){" +
+                "try{" +
+                "if(!raw){return false;}" +
+                "var u=String(raw).toLowerCase();" +
+                "if(u.indexOf('imasdk.googleapis.com/js/sdkloader/')>=0){return true;}" +
+                "if(u.indexOf('doubleclick.net/gampad/ads')>=0){return true;}" +
+                "if(u.indexOf('pubads.g.doubleclick.net')>=0){return true;}" +
+                "if(u.indexOf('googlesyndication.com/pagead/')>=0){return true;}" +
+                "if(u.indexOf('youtube.com/api/stats/ads')>=0){return true;}" +
+                "if(u.indexOf('youtube.com/pagead/')>=0){return true;}" +
+                "if(u.indexOf('youtube.com/ptracking')>=0){return true;}" +
+                "if(u.indexOf('youtube.com/get_midroll_info')>=0){return true;}" +
+                "if(u.indexOf('/vast.xml')>=0||u.indexOf('/vmap.xml')>=0){return true;}" +
+                "if(u.indexOf('vad_type=')>=0||u.indexOf('ad_break=')>=0){return true;}" +
+                "}catch(e){}" +
+                "return false;" +
+                "}" +
+                "function isAdPopupUrl(raw){" +
+                "try{" +
+                "if(!raw){return true;}" +
+                "var u=String(raw).toLowerCase();" +
+                "if(u==='about:blank'){return true;}" +
+                "var bad=['popads','popcash','propellerads','adsterra','exoclick','juicyads'," +
+                "'trafficjunky','hilltopads','onclickads','clickadu','doubleclick.net'," +
+                "'googlesyndication.com','/adclick','/popunder'];" +
+                "for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0){return true;}}" +
+                "}catch(e){}" +
+                "return false;" +
+                "}" +
+                "try{" +
+                "if(typeof window.fetch==='function'&&!window.fetch.__obsWrapped){" +
+                "var origFetch=window.fetch;" +
+                "var wrappedFetch=function(input){" +
+                "var url='';" +
+                "try{url=(input&&typeof input==='object'&&input.url)?input.url:String(input||'');}catch(e){}" +
+                "if(isAdTagUrl(url)&&typeof Response==='function'){" +
+                "return Promise.resolve(new Response('$escapedVast',{status:200,headers:{'Content-Type':'application/xml'}}));" +
+                "}" +
+                "return origFetch.apply(window,arguments);" +
+                "};" +
+                "wrappedFetch.__obsWrapped=true;" +
+                "window.fetch=wrappedFetch;" +
+                "}" +
+                "}catch(e){}" +
+                "try{" +
+                "if(window.XMLHttpRequest&&XMLHttpRequest.prototype&&!XMLHttpRequest.prototype.open.__obsWrapped){" +
+                "var origOpen=XMLHttpRequest.prototype.open;" +
+                "var origSend=XMLHttpRequest.prototype.send;" +
+                "var wrappedOpen=function(method,url){" +
+                "this.__obsAdTag=isAdTagUrl(url);" +
+                "return origOpen.apply(this,arguments);" +
+                "};" +
+                "wrappedOpen.__obsWrapped=true;" +
+                "XMLHttpRequest.prototype.open=wrappedOpen;" +
+                "XMLHttpRequest.prototype.send=function(){" +
+                "if(this.__obsAdTag){" +
+                "var xhr=this;" +
+                "setTimeout(function(){" +
+                "try{" +
+                "Object.defineProperty(xhr,'readyState',{configurable:true,value:4});" +
+                "Object.defineProperty(xhr,'status',{configurable:true,value:200});" +
+                "Object.defineProperty(xhr,'responseText',{configurable:true,value:'$escapedVast'});" +
+                "Object.defineProperty(xhr,'response',{configurable:true,value:'$escapedVast'});" +
+                "if(typeof xhr.onreadystatechange==='function'){xhr.onreadystatechange();}" +
+                "if(typeof xhr.onload==='function'){xhr.onload();}" +
+                "}catch(e){}" +
+                "},0);" +
+                "return;" +
+                "}" +
+                "return origSend.apply(this,arguments);" +
+                "};" +
+                "}" +
+                "}catch(e){}" +
+                "try{" +
+                "if(typeof window.open==='function'&&!window.open.__obsWrapped){" +
+                "var origWinOpen=window.open;" +
+                "var fakeWin={closed:false,focus:function(){},blur:function(){},close:function(){},document:{write:function(){},close:function(){}}};" +
+                "var wrappedWinOpen=function(url){" +
+                "if(isAdPopupUrl(url)){return fakeWin;}" +
+                "return origWinOpen.apply(window,arguments);" +
+                "};" +
+                "wrappedWinOpen.__obsWrapped=true;" +
+                "window.open=wrappedWinOpen;" +
+                "}" +
+                "}catch(e){}" +
+                "try{if(typeof window.canRunAds==='undefined'){window.canRunAds=true;}}catch(e){}" +
+                "try{if(typeof window.isAdBlockActive==='undefined'){window.isAdBlockActive=false;}}catch(e){}" +
+                "}"
+        )
+    }
+
+    private fun appendYouTubeAdScriptlet(sb: StringBuilder) {
+        val escapedCss = WebViewScripts.escapeForJsSingleQuotedString(YT_AD_HIDE_CSS)
+        sb.append(
+            "if(!window.__obsYtHooked){" +
+                "window.__obsYtHooked=true;" +
+                "function pruneYtNode(node,depth){" +
+                "if(!node||typeof node!=='object'||depth>5){return;}" +
+                "if(node instanceof Array){" +
+                "var lim=node.length<25?node.length:25;" +
+                "for(var i=0;i<lim;i++){pruneYtNode(node[i],depth+1);}" +
+                "return;" +
+                "}" +
+                "try{delete node.adPlacements;}catch(e){}" +
+                "try{delete node.playerAds;}catch(e){}" +
+                "try{delete node.adSlots;}catch(e){}" +
+                "try{delete node.adBreakParams;}catch(e){}" +
+                "try{delete node.adBreakHeartbeatParams;}catch(e){}" +
+                "if(node.playerResponse&&typeof node.playerResponse==='object'){pruneYtNode(node.playerResponse,depth+1);}" +
+                "if(node.response&&typeof node.response==='object'){pruneYtNode(node.response,depth+1);}" +
+                "if(node.playerConfig&&typeof node.playerConfig==='object'){pruneYtNode(node.playerConfig,depth+1);}" +
+                "}" +
+                "window.__obsJsonPruners.push(function(data){" +
+                "if(data&&typeof data==='object'&&('adPlacements' in data||'playerAds' in data||'adSlots' in data||'adBreakParams' in data||'playerResponse' in data||'response' in data)){" +
+                "pruneYtNode(data,0);" +
+                "}" +
+                "});" +
+                "window.__obsPruneYtInitial=function(){" +
+                "try{if(window.ytInitialPlayerResponse){pruneYtNode(window.ytInitialPlayerResponse,0);}}catch(e){}" +
+                "try{if(window.ytInitialData){pruneYtNode(window.ytInitialData,0);}}catch(e){}" +
+                "};" +
+                "try{" +
+                "var ytRespVal=window.ytInitialPlayerResponse;" +
+                "if(ytRespVal){pruneYtNode(ytRespVal,0);}" +
+                "Object.defineProperty(window,'ytInitialPlayerResponse',{" +
+                "configurable:true," +
+                "get:function(){return ytRespVal;}," +
+                "set:function(v){ytRespVal=v;try{pruneYtNode(ytRespVal,0);}catch(e){}}" +
+                "});" +
+                "}catch(e){}" +
+                "try{" +
+                "var stId='__obsidian_yt_ad_css';" +
+                "if(!document.getElementById(stId)){" +
+                "var st=document.createElement('style');" +
+                "st.id=stId;" +
+                "st.type='text/css';" +
+                "st.appendChild(document.createTextNode('$escapedCss'));" +
+                "var target=document.head||document.documentElement;" +
+                "if(target){target.appendChild(st);}" +
+                "}" +
+                "}catch(e){}" +
+                "if(!window.__obsYtSkipTimer){" +
+                "window.__obsYtSkipTimer=setInterval(function(){" +
+                "try{" +
+                "var p=document.querySelector('#movie_player,.html5-video-player');" +
+                "if(!p){return;}" +
+                "var v=p.querySelector('video');" +
+                "var isAd=p.className&&(p.className.indexOf('ad-showing')>=0||p.className.indexOf('ad-interrupting')>=0);" +
+                "if(isAd){" +
+                "if(v){" +
+                "if(typeof window.__obsYtSavedMute==='undefined'){window.__obsYtSavedMute=!!v.muted;}" +
+                "if(!v.muted){v.muted=true;}" +
+                "if(v.duration&&isFinite(v.duration)&&v.duration>0.2&&v.currentTime<v.duration-0.2){" +
+                "v.currentTime=v.duration-0.1;" +
+                "}" +
+                "}" +
+                "var btns=document.querySelectorAll('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,button[id^=\"skip-button\"]');" +
+                "for(var i=0;i<btns.length;i++){try{btns[i].click();}catch(e){}}" +
+                "}else if(typeof window.__obsYtSavedMute!=='undefined'){" +
+                "if(v){v.muted=!!window.__obsYtSavedMute;}" +
+                "window.__obsYtSavedMute=undefined;" +
+                "}" +
+                "}catch(e){}" +
+                "},400);" +
+                "}" +
+                "}" +
+                "if(window.__obsPruneYtInitial){window.__obsPruneYtInitial();}"
+        )
+    }
+
+    private fun appendCustomRule(sb: StringBuilder, rule: ScriptletRule) {
+        val ruleKey = rule.name + "|" + rule.args.joinToString("|")
+        val escapedKey = WebViewScripts.escapeForJsSingleQuotedString(ruleKey)
+        when (rule.name) {
+            "json-prune" -> {
+                val pathsArg = rule.args.getOrNull(0)?.trim().orEmpty()
+                if (pathsArg.isEmpty()) return
+                val requiredArg = rule.args.getOrNull(1)?.trim().orEmpty()
+                val escapedPaths = WebViewScripts.escapeForJsSingleQuotedString(pathsArg)
+                val escapedReq = WebViewScripts.escapeForJsSingleQuotedString(requiredArg)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(pathsStr,reqsStr){" +
+                        "var paths=pathsStr.split(/\\s+/);" +
+                        "var reqs=reqsStr?reqsStr.split(/\\s+/):[];" +
+                        "window.__obsJsonPruners.push(function(data){" +
+                        "if(!data||typeof data!=='object'){return;}" +
+                        "for(var r=0;r<reqs.length;r++){if(reqs[r]&&!window.__obsHasPath(data,reqs[r])){return;}}" +
+                        "for(var p=0;p<paths.length;p++){if(paths[p]){window.__obsDelPath(data,paths[p]);}}" +
+                        "});" +
+                        "})('$escapedPaths','$escapedReq');" +
+                        "}"
+                )
+            }
+
+            "set-constant" -> {
+                val propPath = rule.args.getOrNull(0)?.trim().orEmpty()
+                val valueSpec = rule.args.getOrNull(1)?.trim().orEmpty()
+                if (propPath.isEmpty()) return
+                val escapedPath = WebViewScripts.escapeForJsSingleQuotedString(propPath)
+                val jsValueExpr = resolveSetConstantValueExpr(valueSpec)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(p,val){" +
+                        "try{" +
+                        "var parts=p.split('.');" +
+                        "var obj=window;" +
+                        "for(var i=0;i<parts.length-1;i++){" +
+                        "var k=parts[i];if(!k){return;}" +
+                        "if(!obj[k]||typeof obj[k]!=='object'){obj[k]={};}" +
+                        "obj=obj[k];" +
+                        "}" +
+                        "var leaf=parts[parts.length-1];" +
+                        "if(leaf){" +
+                        "try{Object.defineProperty(obj,leaf,{configurable:true,get:function(){return val;},set:function(){}});}catch(e){obj[leaf]=val;}" +
+                        "}" +
+                        "}catch(e){}" +
+                        "})('$escapedPath',$jsValueExpr);" +
+                        "}"
+                )
+            }
+
+            "abort-on-property-read" -> {
+                val propPath = rule.args.getOrNull(0)?.trim().orEmpty()
+                if (propPath.isEmpty()) return
+                val escapedPath = WebViewScripts.escapeForJsSingleQuotedString(propPath)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(p){" +
+                        "try{" +
+                        "var parts=p.split('.');" +
+                        "var obj=window;" +
+                        "for(var i=0;i<parts.length-1;i++){" +
+                        "var k=parts[i];if(!k){return;}" +
+                        "if(!obj[k]||typeof obj[k]!=='object'){obj[k]={};}" +
+                        "obj=obj[k];" +
+                        "}" +
+                        "var leaf=parts[parts.length-1];" +
+                        "if(leaf){" +
+                        "Object.defineProperty(obj,leaf,{configurable:true,get:function(){throw new ReferenceError('Ad rule abort');}});" +
+                        "}" +
+                        "}catch(e){}" +
+                        "})('$escapedPath');" +
+                        "}"
+                )
+            }
+
+            "prevent-window-open" -> {
+                val needle = rule.args.getOrNull(0)?.trim().orEmpty().trim('/').lowercase(Locale.US)
+                val escapedNeedle = WebViewScripts.escapeForJsSingleQuotedString(needle)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(matchNeedle){" +
+                        "try{" +
+                        "var prevOpen=window.open;" +
+                        "var stubWin={closed:false,focus:function(){},blur:function(){},close:function(){},document:{write:function(){},close:function(){}}};" +
+                        "window.open=function(url){" +
+                        "var u=url?String(url).toLowerCase():'';" +
+                        "if(!matchNeedle||u.indexOf(matchNeedle)>=0){return stubWin;}" +
+                        "return typeof prevOpen==='function'?prevOpen.apply(window,arguments):stubWin;" +
+                        "};" +
+                        "}catch(e){}" +
+                        "})('$escapedNeedle');" +
+                        "}"
+                )
+            }
+        }
+    }
+
+    private fun resolveSetConstantValueExpr(valueSpec: String): String {
+        return when (valueSpec) {
+            "", "undefined" -> "undefined"
+            "false" -> "false"
+            "true" -> "true"
+            "null" -> "null"
+            "''", "\"\"" -> "''"
+            "noopFunc" -> "function(){}"
+            "trueFunc" -> "function(){return true;}"
+            "falseFunc" -> "function(){return false;}"
+            "emptyObj" -> "{}"
+            "emptyArr" -> "[]"
+            "NaN" -> "NaN"
+            else -> {
+                val numeric = valueSpec.toDoubleOrNull()
+                if (numeric != null && numeric.isFinite()) {
+                    valueSpec
+                } else {
+                    "'" + WebViewScripts.escapeForJsSingleQuotedString(valueSpec) + "'"
+                }
+            }
+        }
+    }
+}

@@ -28,6 +28,14 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         isFocusableInTouchMode = true
     }
 
+    val fullscreenHost: FrameLayout = FrameLayout(context).apply {
+        visibility = View.GONE
+        setBackgroundColor(Color.BLACK)
+    }
+
+    private val activeTouchTarget: View
+        get() = if (fullscreenHost.visibility == View.VISIBLE) fullscreenHost else webView
+
     var onTopEdgeSummon: (() -> Unit)? = null
 
     @Volatile
@@ -95,6 +103,10 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         setWillNotDraw(false)
         addView(
             webView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+        addView(
+            fullscreenHost,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
@@ -210,15 +222,19 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         val nextX = cursorX + dx
         val nextY = cursorY + dy
 
+        val isFullscreen = fullscreenHost.visibility == View.VISIBLE
+
         // Edge horizontal scroll
-        if (nextX < edgeMarginPx && dx < 0f) {
-            webView.scrollBy(dx.toInt(), 0)
-        } else if (nextX > w - edgeMarginPx && dx > 0f) {
-            webView.scrollBy(dx.toInt(), 0)
+        if (!isFullscreen) {
+            if (nextX < edgeMarginPx && dx < 0f) {
+                webView.scrollBy(dx.toInt(), 0)
+            } else if (nextX > w - edgeMarginPx && dx > 0f) {
+                webView.scrollBy(dx.toInt(), 0)
+            }
         }
 
         // Edge vertical scroll + top-edge overlay summon when already at top of page
-        if (nextY < edgeMarginPx && dy < 0f) {
+        if (!isFullscreen && nextY < edgeMarginPx && dy < 0f) {
             if (webView.canScrollVertically(-1)) {
                 webView.scrollBy(0, dy.toInt())
                 topEdgePushAccumMs = 0L
@@ -230,7 +246,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
                     return
                 }
             }
-        } else if (nextY > h - edgeMarginPx && dy > 0f) {
+        } else if (!isFullscreen && nextY > h - edgeMarginPx && dy > 0f) {
             if (webView.canScrollVertically(1)) {
                 webView.scrollBy(0, dy.toInt())
             }
@@ -249,21 +265,23 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         val hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_MOVE, x, y, 0).apply {
             source = InputDevice.SOURCE_MOUSE
         }
-        webView.dispatchGenericMotionEvent(hover)
+        activeTouchTarget.dispatchGenericMotionEvent(hover)
         hover.recycle()
     }
 
     private fun performCursorClick() {
         val x = cursorX
         val y = cursorY
-        if (!webView.hasFocus()) {
+        val target = activeTouchTarget
+        val isFullscreen = target === fullscreenHost
+        if (!isFullscreen && !webView.hasFocus()) {
             webView.requestFocus(View.FOCUS_DOWN)
         }
         val downTime = SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0).apply {
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
-        webView.dispatchTouchEvent(down)
+        target.dispatchTouchEvent(down)
         down.recycle()
 
         postDelayed({
@@ -271,21 +289,23 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0).apply {
                 source = InputDevice.SOURCE_TOUCHSCREEN
             }
-            webView.dispatchTouchEvent(up)
+            target.dispatchTouchEvent(up)
             up.recycle()
 
-            // Verify if an editable HTML input received focus; open TV IME only if not already visible
-            postDelayed({
-                webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
-                    if ((result == "\"true\"" || result == "true") && !isImeVisible) {
-                        if (!webView.hasFocus()) {
-                            webView.requestFocus()
+            if (!isFullscreen) {
+                // Verify if an editable HTML input received focus; open TV IME only if not already visible
+                postDelayed({
+                    webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
+                        if ((result == "\"true\"" || result == "true") && !isImeVisible) {
+                            if (!webView.hasFocus()) {
+                                webView.requestFocus()
+                            }
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.showSoftInput(webView, 0)
                         }
-                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                        imm?.showSoftInput(webView, 0)
                     }
-                }
-            }, 140L)
+                }, 140L)
+            }
         }, 40L)
     }
 

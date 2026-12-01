@@ -23,13 +23,19 @@ data class AdblockStats(
         get() = domainRuleCount + patternRuleCount + exceptionCount + cosmeticSelectorCount
 }
 
+data class ScriptletRule(
+    val name: String,
+    val args: List<String>
+)
+
 class AdblockSnapshot(
-    val blockedDomains: Set<String>,
-    val allowedDomains: Set<String>,
+    val blockedDomains: CompactDomainSet,
+    val allowedDomains: CompactDomainSet,
     val blockedPatterns: List<String>,
     val allowedPatterns: List<String>,
     val globalCosmeticSelectors: List<String>,
-    val domainCosmeticSelectors: Map<String, List<String>>
+    val domainCosmeticSelectors: Map<String, List<String>>,
+    val domainScriptlets: Map<String, List<ScriptletRule>> = emptyMap()
 ) {
     val stats: AdblockStats = AdblockStats(
         domainRuleCount = blockedDomains.size,
@@ -41,15 +47,17 @@ class AdblockSnapshot(
 
     fun shouldBlock(url: String, pageHost: String? = null): Boolean {
         val host = UrlUtils.extractHost(url) ?: return false
-        val lowerUrl = url.lowercase(Locale.US)
 
         // Never block if page host itself is explicitly allowlisted or request host is allowlisted
-        if (matchesDomainSet(host, allowedDomains)) return false
-        if (pageHost != null && matchesDomainSet(pageHost.lowercase(Locale.US), allowedDomains)) return false
-        if (matchesPatternList(lowerUrl, allowedPatterns)) return false
+        if (allowedDomains.matchesHost(host)) return false
+        if (pageHost != null && allowedDomains.matchesHost(pageHost)) return false
 
-        if (matchesDomainSet(host, blockedDomains)) return true
-        return matchesPatternList(lowerUrl, blockedPatterns)
+        val hasPatterns = allowedPatterns.isNotEmpty() || blockedPatterns.isNotEmpty()
+        val lowerUrl = if (hasPatterns) url.lowercase(Locale.US) else ""
+        if (allowedPatterns.isNotEmpty() && matchesPatternList(lowerUrl, allowedPatterns)) return false
+
+        if (blockedDomains.matchesHost(host)) return true
+        return blockedPatterns.isNotEmpty() && matchesPatternList(lowerUrl, blockedPatterns)
     }
 
     fun getCosmeticCss(pageHost: String?): String {
@@ -75,31 +83,36 @@ class AdblockSnapshot(
         return selectors.joinToString(",") + "{display:none!important;visibility:hidden!important;}"
     }
 
+    fun getScriptletsForHost(pageHost: String?): List<ScriptletRule> {
+        if (pageHost.isNullOrBlank() || domainScriptlets.isEmpty()) return emptyList()
+        val result = LinkedHashSet<ScriptletRule>(16)
+        var current: String? = pageHost.lowercase(Locale.US).trimEnd('.')
+        while (!current.isNullOrEmpty()) {
+            domainScriptlets[current]?.let { rules ->
+                for (rule in rules) {
+                    if (result.size >= MAX_SCRIPTLETS_PER_PAGE) break
+                    result.add(rule)
+                }
+            }
+            val dot = current.indexOf('.')
+            current = if (dot >= 0 && dot + 1 < current.length) current.substring(dot + 1) else null
+        }
+        return if (result.isEmpty()) emptyList() else result.toList()
+    }
+
     companion object {
         private const val MAX_SELECTORS_PER_PAGE = 450
+        private const val MAX_SCRIPTLETS_PER_PAGE = 40
 
         val EMPTY = AdblockSnapshot(
-            blockedDomains = emptySet(),
-            allowedDomains = emptySet(),
+            blockedDomains = CompactDomainSet.EMPTY,
+            allowedDomains = CompactDomainSet.EMPTY,
             blockedPatterns = emptyList(),
             allowedPatterns = emptyList(),
             globalCosmeticSelectors = emptyList(),
-            domainCosmeticSelectors = emptyMap()
+            domainCosmeticSelectors = emptyMap(),
+            domainScriptlets = emptyMap()
         )
-
-        /**
-         * Walks domain labels right-to-left (e.g. a.b.c -> a.b.c, b.c, c) for O(labels) HashSet lookup.
-         */
-        fun matchesDomainSet(host: String, domainSet: Set<String>): Boolean {
-            if (domainSet.isEmpty() || host.isEmpty()) return false
-            var current = host
-            while (true) {
-                if (domainSet.contains(current)) return true
-                val dot = current.indexOf('.')
-                if (dot < 0 || dot + 1 >= current.length) return false
-                current = current.substring(dot + 1)
-            }
-        }
 
         private fun matchesPatternList(lowerUrl: String, patterns: List<String>): Boolean {
             if (patterns.isEmpty()) return false

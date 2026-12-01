@@ -1,5 +1,7 @@
 package com.obsidian.tvbrowser.browser
 
+import com.obsidian.tvbrowser.adblock.ScriptletEngine
+import com.obsidian.tvbrowser.adblock.ScriptletRule
 import com.obsidian.tvbrowser.model.SearchEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,9 +59,13 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT,
             WebViewScripts.buildSetAutoCatchScript(true),
             WebViewScripts.buildSetAutoCatchScript(false),
+            WebViewScripts.buildSetAdblockEnabledScript(true),
+            WebViewScripts.buildSetAdblockEnabledScript(false),
             WebViewScripts.PAUSE_PAGE_MEDIA_SCRIPT,
             WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
-            WebViewScripts.MEDIA_CATCHER_SCRIPT
+            WebViewScripts.MEDIA_CATCHER_SCRIPT,
+            WebViewScripts.AD_SKIP_HELPER_SCRIPT,
+            WebViewScripts.SKIP_AD_NOW_SCRIPT
         )
 
         for (js in scripts) {
@@ -71,5 +77,38 @@ class UrlUtilsAndEs5ScriptsTest {
             assertFalse("Found ES2020 nullish coalescing '??' in: $js", js.contains("??"))
             assertTrue("Expected IIFE wrapper in: $js", js.contains("(function(){"))
         }
+    }
+
+    @Test
+    fun scriptletBundles_useStrictEs5AndTargetAdsOnly() {
+        val customRules = listOf(
+            ScriptletRule("json-prune", listOf("adConfig items.[].ad", "streamingData")),
+            ScriptletRule("set-constant", listOf("canRunAds", "true")),
+            ScriptletRule("abort-on-property-read", listOf("adblockDetected")),
+            ScriptletRule("prevent-window-open", listOf("popunder"))
+        )
+
+        val ytBundle = ScriptletEngine.buildScriptletBundle("www.youtube.com", customRules)
+        val genericBundle = ScriptletEngine.buildScriptletBundle("video.example.org", customRules)
+
+        for (js in listOf(ytBundle, genericBundle)) {
+            assertFalse("Found ES6 'const ' in scriptlet", js.contains("const "))
+            assertFalse("Found ES6 'let ' in scriptlet", js.contains("let "))
+            assertFalse("Found ES6 arrow '=>' in scriptlet", js.contains("=>"))
+            assertFalse("Found ES6 template backtick in scriptlet", js.contains("`"))
+            assertFalse("Found ES2020 '?.' in scriptlet", js.contains("?."))
+            assertFalse("Found ES2020 '??' in scriptlet", js.contains("??"))
+            assertTrue(js.startsWith("(function(){"))
+            assertTrue(js.contains("VAST"))
+            assertTrue(js.contains("canRunAds"))
+            assertTrue(js.contains("adblockDetected"))
+            assertTrue(js.contains("popunder"))
+        }
+
+        assertTrue(ytBundle.contains("adPlacements"))
+        assertTrue(ytBundle.contains("playerAds"))
+        assertTrue(ytBundle.contains("ytInitialPlayerResponse"))
+        assertFalse(ytBundle.contains("delete node.streamingData"))
+        assertFalse(genericBundle.contains("ytInitialPlayerResponse"))
     }
 }

@@ -70,6 +70,7 @@ fun SettingsDialog(
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
     onToggleAdblock: (Boolean) -> Unit,
+    onToggleScriptlets: (Boolean) -> Unit,
     onUpdateAllLists: () -> Unit,
     onToggleList: (String) -> Unit,
     onRemoveList: (String) -> Unit,
@@ -189,6 +190,7 @@ fun SettingsDialog(
 
                 1 -> AdblockerTab(
                     adblockEnabled = settings.adblockEnabled,
+                    scriptletsEnabled = settings.scriptletsEnabled,
                     stats = adblockStats,
                     totalBlockedSession = totalBlockedSession,
                     filterLists = filterLists,
@@ -199,6 +201,7 @@ fun SettingsDialog(
                     firstItemFocus = contentFirstFocus,
                     tabBarFocus = tab1Focus,
                     onToggleAdblock = onToggleAdblock,
+                    onToggleScriptlets = onToggleScriptlets,
                     onUpdateAllLists = onUpdateAllLists,
                     onToggleList = onToggleList,
                     onRemoveList = onRemoveList,
@@ -401,6 +404,7 @@ private fun GeneralAndSpeedTab(
 @Composable
 private fun AdblockerTab(
     adblockEnabled: Boolean,
+    scriptletsEnabled: Boolean,
     stats: AdblockStats,
     totalBlockedSession: Int,
     filterLists: List<FilterListEntry>,
@@ -411,6 +415,7 @@ private fun AdblockerTab(
     firstItemFocus: FocusRequester,
     tabBarFocus: FocusRequester,
     onToggleAdblock: (Boolean) -> Unit,
+    onToggleScriptlets: (Boolean) -> Unit,
     onUpdateAllLists: () -> Unit,
     onToggleList: (String) -> Unit,
     onRemoveList: (String) -> Unit,
@@ -437,6 +442,16 @@ private fun AdblockerTab(
                     .focusRequester(firstItemFocus)
                     .focusProperties { up = tabBarFocus },
                 onClick = { onToggleAdblock(!adblockEnabled) }
+            )
+        }
+
+        item {
+            ToggleRow(
+                title = "Video Ad Scriptlets",
+                subtitle = "Blocks YouTube, VAST/IMA & pop-up video ads without breaking playback",
+                checked = scriptletsEnabled,
+                focusScale = focusScale,
+                onClick = { onToggleScriptlets(!scriptletsEnabled) }
             )
         }
 

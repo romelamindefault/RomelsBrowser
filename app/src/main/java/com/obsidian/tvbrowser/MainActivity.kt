@@ -93,6 +93,11 @@ class MainActivity : ComponentActivity() {
         if (controller.isVideoFullscreen) {
             val handled = controller.webFullscreenKeyHandler?.invoke(event) == true
             if (handled) return true
+            if (controller.isFullscreenCursorMode &&
+                controller.cursorLayout?.handleKeyEvent(event) == true
+            ) {
+                return true
+            }
             return super.dispatchKeyEvent(event)
         }
 

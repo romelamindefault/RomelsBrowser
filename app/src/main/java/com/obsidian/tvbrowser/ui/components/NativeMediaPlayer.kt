@@ -111,6 +111,7 @@ private enum class SettingsDrawerPage {
 fun NativeMediaPlayer(
     initialMedia: DetectedMedia,
     availableStreams: List<DetectedMedia>,
+    onSwitchToWebPlayer: () -> Unit,
     onRegisterKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1192,6 +1193,18 @@ fun NativeMediaPlayer(
                                         )
                                     }
                                 }
+
+                                item {
+                                    DrawerMenuRow(
+                                        label = "Play in Webpage",
+                                        value = "Web",
+                                        focusScale = focusScale,
+                                        onClick = {
+                                            drawerPage = SettingsDrawerPage.CLOSED
+                                            onSwitchToWebPlayer()
+                                        }
+                                    )
+                                }
                             }
 
                             SettingsDrawerPage.QUALITY -> {
@@ -1362,78 +1375,121 @@ fun NativeMediaPlayer(
 }
 
 /**
- * Fallback D-pad controls when an encrypted/DRM HTML5 video stays in WebView fullscreen.
+ * Fullscreen HTML5 / YouTube D-pad controls + Skip Ad + Fullscreen Cursor Mode fallback.
  */
 @Composable
 fun WebFullscreenFallbackHud(
+    isCursorMode: Boolean,
+    onToggleCursorMode: (Boolean) -> Unit,
+    onSkipAd: () -> Unit,
     onAction: (String) -> Unit,
     onExitFullscreen: () -> Unit,
     onRegisterKeyHandler: (((KeyEvent) -> Boolean)?) -> Unit
 ) {
     val context = LocalContext.current
+    val speedMode = LocalSpeedMode.current
+    val focusScale = speedFocusScale(speedMode)
     val audioManager = remember {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
-    var hintVisible by remember { mutableStateOf(true) }
-    var lastHintText by remember { mutableStateOf("OK: Play/Pause · ◄/►: ±10s · ▲/▼: Volume · Back: Exit") }
 
-    LaunchedEffect(hintVisible, lastHintText) {
-        if (hintVisible) {
-            delay(3200L)
-            hintVisible = false
+    var controlsVisible by remember { mutableStateOf(true) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var feedbackPill by remember { mutableStateOf<String?>(null) }
+    var feedbackTick by remember { mutableIntStateOf(0) }
+
+    val primaryFocus = remember { FocusRequester() }
+
+    LaunchedEffect(controlsVisible, isCursorMode, interactionTick) {
+        if (controlsVisible && !isCursorMode) {
+            withFrameNanos { }
+            runCatching { primaryFocus.requestFocus() }
+            delay(4500L)
+            controlsVisible = false
         }
     }
 
-    DisposableEffect(Unit) {
+    LaunchedEffect(feedbackTick) {
+        if (feedbackPill != null) {
+            delay(1500L)
+            feedbackPill = null
+        }
+    }
+
+    fun showToastPill(text: String) {
+        feedbackPill = text
+        feedbackTick++
+    }
+
+    DisposableEffect(isCursorMode) {
         onRegisterKeyHandler { event ->
-            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (isCursorMode) {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (event.action == KeyEvent.ACTION_UP) {
+                        onToggleCursorMode(false)
+                        controlsVisible = true
+                        interactionTick++
+                    }
+                    true
+                } else {
+                    false // MainActivity routes D-pad & OK to VirtualCursorLayout over fullscreenHost
+                }
+            } else if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) {
-                    onExitFullscreen()
+                    if (controlsVisible) {
+                        controlsVisible = false
+                    } else {
+                        onExitFullscreen()
+                    }
                 }
                 true
-            } else if (event.action == KeyEvent.ACTION_DOWN) {
-                when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_CENTER,
-                    KeyEvent.KEYCODE_ENTER,
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        onAction("togglePlay")
-                        lastHintText = "Play / Pause"
-                        hintVisible = true
-                        true
+            } else if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    controlsVisible = !controlsVisible
+                    if (controlsVisible) interactionTick++
+                }
+                true
+            } else if (!controlsVisible) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_CENTER,
+                        KeyEvent.KEYCODE_ENTER,
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                            onAction("togglePlay")
+                            showToastPill("Play / Pause")
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_LEFT,
+                        KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                            onAction("seekBack")
+                            showToastPill("-10s")
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT,
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            onAction("seekForward")
+                            showToastPill("+10s")
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
+                            showToastPill("Volume ${readSystemVolumePercent(audioManager)}%")
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            controlsVisible = true
+                            interactionTick++
+                            true
+                        }
+                        else -> false
                     }
-                    KeyEvent.KEYCODE_DPAD_LEFT,
-                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        onAction("seekBack")
-                        lastHintText = "-10s"
-                        hintVisible = true
-                        true
-                    }
-                    KeyEvent.KEYCODE_DPAD_RIGHT,
-                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        onAction("seekForward")
-                        lastHintText = "+10s"
-                        hintVisible = true
-                        true
-                    }
-                    KeyEvent.KEYCODE_DPAD_UP -> {
-                        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
-                        lastHintText = "Volume ${readSystemVolumePercent(audioManager)}%"
-                        hintVisible = true
-                        true
-                    }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
-                        lastHintText = "Volume ${readSystemVolumePercent(audioManager)}%"
-                        hintVisible = true
-                        true
-                    }
-                    KeyEvent.KEYCODE_MENU -> {
-                        hintVisible = !hintVisible
-                        true
-                    }
-                    else -> false
+                } else {
+                    false
                 }
             } else {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    interactionTick++
+                }
                 false
             }
         }
@@ -1442,25 +1498,152 @@ fun WebFullscreenFallbackHud(
         }
     }
 
-    if (hintVisible) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = 28.dp),
-            contentAlignment = Alignment.BottomCenter
-        ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isCursorMode) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 18.dp, end = 24.dp)
                     .clip(RoundedCornerShape(50))
                     .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = lastHintText,
+                    text = "Cursor Mode · Click Skip/Controls · Back to exit cursor",
                     color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
+            }
+        }
+
+        if (feedbackPill != null && !controlsVisible) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = feedbackPill ?: "",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        if (controlsVisible && !isCursorMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                        )
+                    )
+                    .padding(horizontal = 36.dp, vertical = 22.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularHudIconButton(
+                            icon = ObsidianIcons.Rewind10,
+                            contentDescription = "Rewind 10s",
+                            size = 40.dp,
+                            iconSize = 18.dp,
+                            focusScale = focusScale,
+                            onClick = {
+                                onAction("seekBack")
+                                interactionTick++
+                            }
+                        )
+                        CircularHudIconButton(
+                            icon = ObsidianIcons.Play,
+                            contentDescription = "Play / Pause",
+                            size = 46.dp,
+                            iconSize = 20.dp,
+                            primary = true,
+                            focusScale = focusScale,
+                            modifier = Modifier.focusRequester(primaryFocus),
+                            onClick = {
+                                onAction("togglePlay")
+                                interactionTick++
+                            }
+                        )
+                        CircularHudIconButton(
+                            icon = ObsidianIcons.Forward10,
+                            contentDescription = "Forward 10s",
+                            size = 40.dp,
+                            iconSize = 18.dp,
+                            focusScale = focusScale,
+                            onClick = {
+                                onAction("seekForward")
+                                interactionTick++
+                            }
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TvActionButton(
+                            label = "Skip Ad",
+                            focusScale = focusScale,
+                            onClick = {
+                                onSkipAd()
+                                showToastPill("Tried Skip Ad")
+                                interactionTick++
+                            },
+                            modifier = Modifier.width(96.dp),
+                            accent = true
+                        )
+                        TvActionButton(
+                            label = "Cursor",
+                            focusScale = focusScale,
+                            onClick = {
+                                controlsVisible = false
+                                onToggleCursorMode(true)
+                            },
+                            modifier = Modifier.width(88.dp)
+                        )
+                        TvActionButton(
+                            label = "Vol -",
+                            focusScale = focusScale,
+                            onClick = {
+                                audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
+                                interactionTick++
+                            },
+                            modifier = Modifier.width(64.dp)
+                        )
+                        TvActionButton(
+                            label = "Vol +",
+                            focusScale = focusScale,
+                            onClick = {
+                                audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
+                                interactionTick++
+                            },
+                            modifier = Modifier.width(64.dp)
+                        )
+                        CircularHudIconButton(
+                            icon = ObsidianIcons.Close,
+                            contentDescription = "Exit Fullscreen",
+                            size = 40.dp,
+                            iconSize = 18.dp,
+                            focusScale = focusScale,
+                            onClick = onExitFullscreen
+                        )
+                    }
+                }
             }
         }
     }

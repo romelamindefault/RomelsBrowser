@@ -8,6 +8,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.obsidian.tvbrowser.adblock.AdblockEngine
+import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.media.DetectedMedia
 import com.obsidian.tvbrowser.media.MediaStreamDetector
 import com.obsidian.tvbrowser.media.PageMediaRegistry
@@ -18,6 +19,7 @@ class BrowserWebViewClient(
     private val mediaRegistry: PageMediaRegistry,
     private val userAgent: String,
     private val isAdblockEnabled: () -> Boolean,
+    private val isScriptletsEnabled: () -> Boolean,
     private val isWebpageBoostEnabled: () -> Boolean,
     private val isBuiltInPlayerEnabled: () -> Boolean,
     private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
@@ -101,6 +103,7 @@ class BrowserWebViewClient(
         if (isWebpageBoostEnabled()) {
             view?.evaluateJavascript(WebViewScripts.buildSpeedBoostScript(true), null)
         }
+        injectScriptlets(view, currentPageHost)
     }
 
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
@@ -108,6 +111,7 @@ class BrowserWebViewClient(
         val safeUrl = url ?: return
         currentPageHost = UrlUtils.extractHost(safeUrl)
         currentPageUrl = safeUrl
+        injectScriptlets(view, currentPageHost)
         onUrlUpdatedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -124,6 +128,7 @@ class BrowserWebViewClient(
         currentPageTitle = view?.title
 
         if (view != null) {
+            injectScriptlets(view, host)
             view.evaluateJavascript(
                 WebViewScripts.buildSpeedBoostScript(isWebpageBoostEnabled()),
                 null
@@ -141,7 +146,12 @@ class BrowserWebViewClient(
                 WebViewScripts.buildSetAutoCatchScript(isBuiltInPlayerEnabled()),
                 null
             )
+            view.evaluateJavascript(
+                WebViewScripts.buildSetAdblockEnabledScript(isAdblockEnabled()),
+                null
+            )
             view.evaluateJavascript(WebViewScripts.MEDIA_CATCHER_SCRIPT, null)
+            view.evaluateJavascript(WebViewScripts.AD_SKIP_HELPER_SCRIPT, null)
         }
 
         onPageFinishedCallback(
@@ -150,5 +160,12 @@ class BrowserWebViewClient(
             view?.canGoBack() == true,
             view?.canGoForward() == true
         )
+    }
+
+    private fun injectScriptlets(view: WebView?, host: String?) {
+        if (view == null || !isAdblockEnabled() || !isScriptletsEnabled()) return
+        val rules = adblockEngine.getScriptletsForHost(host)
+        val bundle = ScriptletEngine.buildScriptletBundle(host, rules)
+        view.evaluateJavascript(bundle, null)
     }
 }

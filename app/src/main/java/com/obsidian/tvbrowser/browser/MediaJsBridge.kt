@@ -15,6 +15,7 @@ class MediaJsBridge(
     private val userAgent: String,
     private val getPageUrl: () -> String?,
     private val isAutoCatchEnabled: () -> Boolean,
+    private val isBlockedByAdblock: (String) -> Boolean,
     private val onStreamsUpdated: (List<DetectedMedia>) -> Unit,
     private val onLaunchPlayer: (DetectedMedia) -> Unit
 ) {
@@ -25,6 +26,15 @@ class MediaJsBridge(
 
     @Volatile
     private var lastLaunchedMs: Long = 0L
+
+    @Volatile
+    private var suppressAutoCatchUntilMs: Long = 0L
+
+    fun suppressAutoCatchFor(durationMs: Long) {
+        suppressAutoCatchUntilMs = System.currentTimeMillis() + durationMs
+    }
+
+    fun shouldAutoCatchNow(): Boolean = System.currentTimeMillis() >= suppressAutoCatchUntilMs
 
     @JavascriptInterface
     fun onMediaPlay(
@@ -45,6 +55,9 @@ class MediaJsBridge(
         val resolved: DetectedMedia? = when {
             src.startsWith("http://", ignoreCase = true) ||
                 src.startsWith("https://", ignoreCase = true) -> {
+                if (MediaStreamDetector.isLikelyAdUrl(src) || isBlockedByAdblock(src)) {
+                    return false
+                }
                 val detected = MediaStreamDetector.detectFromUrl(
                     url = src,
                     pageUrl = getPageUrl(),
@@ -83,13 +96,16 @@ class MediaJsBridge(
         }
 
         if (resolved == null) return false
+        if (MediaStreamDetector.isLikelyAdUrl(resolved.url) || isBlockedByAdblock(resolved.url)) {
+            return false
+        }
 
         val updated = mediaRegistry.record(resolved)
         mainHandler.post { onStreamsUpdated(updated) }
 
-        if (!isAutoCatchEnabled()) return false
-
         val now = System.currentTimeMillis()
+        if (!isAutoCatchEnabled() || now < suppressAutoCatchUntilMs) return false
+
         if (resolved.url == lastLaunchedUrl && now - lastLaunchedMs < 1500L) {
             return true
         }
@@ -112,6 +128,9 @@ class MediaJsBridge(
         if (!src.startsWith("http://", ignoreCase = true) &&
             !src.startsWith("https://", ignoreCase = true)
         ) {
+            return
+        }
+        if (MediaStreamDetector.isLikelyAdUrl(src) || isBlockedByAdblock(src)) {
             return
         }
         val mediaKind = if (kind.equals("audio", ignoreCase = true)) MediaKind.AUDIO else MediaKind.VIDEO

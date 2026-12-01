@@ -30,5 +30,6 @@ data class BrowserSettings(
     val webpageBoostEnabled: Boolean = true,
     val searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO,
     val adblockEnabled: Boolean = true,
+    val scriptletsEnabled: Boolean = true,
     val builtInMediaPlayerEnabled: Boolean = true
 )

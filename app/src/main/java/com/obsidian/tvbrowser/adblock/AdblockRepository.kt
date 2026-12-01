@@ -7,8 +7,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
@@ -173,9 +176,12 @@ class AdblockRepository(context: Context) {
         }
     }
 
-    fun readCachedText(id: String): String? {
+    fun forEachCachedLine(id: String, consumer: (String) -> Unit) {
         val file = cacheFileFor(id)
-        return if (file.exists()) file.readText() else null
+        if (!file.exists()) return
+        file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach(consumer)
+        }
     }
 
     fun updateAllLists(onProgress: ((String) -> Unit)? = null): UpdateSummary {
@@ -185,11 +191,9 @@ class AdblockRepository(context: Context) {
         val updated = currentLists.map { entry ->
             if (!entry.enabled) return@map entry
             onProgress?.invoke("Updating ${entry.name}...")
-            val result = downloadList(entry.url)
+            val result = downloadListToFile(entry.url, cacheFileFor(entry.id))
             if (result.isSuccess) {
-                val body = result.getOrThrow()
-                cacheFileFor(entry.id).writeText(body)
-                val lineCount = countNonCommentLines(body)
+                val lineCount = result.getOrThrow()
                 successCount++
                 entry.copy(
                     ruleCount = lineCount,
@@ -208,14 +212,14 @@ class AdblockRepository(context: Context) {
         return UpdateSummary(successCount = successCount, failCount = failCount)
     }
 
-    private fun downloadList(urlString: String): Result<String> = runCatching {
+    private fun downloadListToFile(urlString: String, destFile: File): Result<Int> = runCatching {
         var currentUrl = urlString
         var redirects = 0
         var conn: HttpURLConnection
         while (true) {
             conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
-                readTimeout = 20_000
+                readTimeout = 30_000
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "RomelsBrowser/1.0")
                 setRequestProperty("Accept-Encoding", "gzip")
@@ -231,6 +235,7 @@ class AdblockRepository(context: Context) {
                 break
             }
         }
+        val tempFile = File(destFile.parentFile, "${destFile.name}.tmp")
         try {
             if (conn.responseCode !in 200..299) {
                 error("HTTP ${conn.responseCode}")
@@ -240,35 +245,36 @@ class AdblockRepository(context: Context) {
             } else {
                 conn.inputStream
             }
-            val sb = StringBuilder(65_536)
+            var nonCommentLines = 0
+            var totalChars = 0L
             BufferedReader(InputStreamReader(rawStream, Charsets.UTF_8)).use { reader ->
-                val buffer = CharArray(8192)
-                var totalChars = 0
-                while (true) {
-                    val read = reader.read(buffer)
-                    if (read < 0) break
-                    totalChars += read
-                    if (totalChars > MAX_LIST_CHARS) {
-                        error("Filter list exceeds 15 MB safety limit")
+                BufferedWriter(OutputStreamWriter(FileOutputStream(tempFile), Charsets.UTF_8)).use { writer ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        totalChars += line.length + 1
+                        if (totalChars > MAX_LIST_CHARS) {
+                            error("Filter list exceeds 60 MB safety limit")
+                        }
+                        val t = line.trim()
+                        if (t.isNotEmpty() && !t.startsWith("!") && !t.startsWith("#") && !t.startsWith("[")) {
+                            nonCommentLines++
+                        }
+                        writer.write(line)
+                        writer.newLine()
                     }
-                    sb.append(buffer, 0, read)
                 }
             }
-            sb.toString()
+            if (!tempFile.renameTo(destFile)) {
+                tempFile.copyTo(destFile, overwrite = true)
+                tempFile.delete()
+            }
+            nonCommentLines
+        } catch (t: Throwable) {
+            tempFile.delete()
+            throw t
         } finally {
             conn.disconnect()
         }
-    }
-
-    private fun countNonCommentLines(text: String): Int {
-        var count = 0
-        text.lineSequence().forEach { line ->
-            val t = line.trim()
-            if (t.isNotEmpty() && !t.startsWith("!") && !t.startsWith("#") && !t.startsWith("[")) {
-                count++
-            }
-        }
-        return count
     }
 
     private fun cacheFileFor(id: String): File {
@@ -279,7 +285,7 @@ class AdblockRepository(context: Context) {
     data class UpdateSummary(val successCount: Int, val failCount: Int)
 
     companion object {
-        private const val MAX_LIST_CHARS = 15_000_000
+        private const val MAX_LIST_CHARS = 60_000_000L
 
         fun deriveListName(url: String): String = runCatching {
             val parsed = URL(url)
