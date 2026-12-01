@@ -28,6 +28,21 @@ data class ScriptletRule(
     val args: List<String>
 )
 
+data class ConditionalNetworkRule(
+    val pattern: String,
+    val domainOnly: Boolean = false,
+    val thirdPartyOnly: Boolean = false,
+    val firstPartyOnly: Boolean = false,
+    val includeDomains: List<String> = emptyList(),
+    val excludeDomains: List<String> = emptyList(),
+    val redirectName: String? = null
+)
+
+data class AdblockDecision(
+    val blocked: Boolean,
+    val surrogate: SurrogateType? = null
+)
+
 class AdblockSnapshot(
     val blockedDomains: CompactDomainSet,
     val allowedDomains: CompactDomainSet,
@@ -35,30 +50,75 @@ class AdblockSnapshot(
     val allowedPatterns: List<String>,
     val globalCosmeticSelectors: List<String>,
     val domainCosmeticSelectors: Map<String, List<String>>,
-    val domainScriptlets: Map<String, List<ScriptletRule>> = emptyMap()
+    val domainScriptlets: Map<String, List<ScriptletRule>> = emptyMap(),
+    val conditionalBlockRules: List<ConditionalNetworkRule> = emptyList(),
+    val conditionalAllowRules: List<ConditionalNetworkRule> = emptyList()
 ) {
     val stats: AdblockStats = AdblockStats(
         domainRuleCount = blockedDomains.size,
-        patternRuleCount = blockedPatterns.size,
-        exceptionCount = allowedDomains.size + allowedPatterns.size,
+        patternRuleCount = blockedPatterns.size + conditionalBlockRules.size,
+        exceptionCount = allowedDomains.size + allowedPatterns.size + conditionalAllowRules.size,
         cosmeticSelectorCount = globalCosmeticSelectors.size +
             domainCosmeticSelectors.values.sumOf { it.size }
     )
 
-    fun shouldBlock(url: String, pageHost: String? = null): Boolean {
-        val host = UrlUtils.extractHost(url) ?: return false
+    fun evaluate(url: String, pageHost: String? = null): AdblockDecision {
+        val host = UrlUtils.extractHost(url) ?: return AdblockDecision(false)
 
         // Never block if page host itself is explicitly allowlisted or request host is allowlisted
-        if (allowedDomains.matchesHost(host)) return false
-        if (pageHost != null && allowedDomains.matchesHost(pageHost)) return false
+        if (allowedDomains.matchesHost(host)) return AdblockDecision(false)
+        if (pageHost != null && allowedDomains.matchesHost(pageHost)) return AdblockDecision(false)
 
-        val hasPatterns = allowedPatterns.isNotEmpty() || blockedPatterns.isNotEmpty()
-        val lowerUrl = if (hasPatterns) url.lowercase(Locale.US) else ""
-        if (allowedPatterns.isNotEmpty() && matchesPatternList(lowerUrl, allowedPatterns)) return false
+        val needLowerUrl = allowedPatterns.isNotEmpty() ||
+            blockedPatterns.isNotEmpty() ||
+            conditionalAllowRules.isNotEmpty() ||
+            conditionalBlockRules.isNotEmpty()
+        val lowerUrl = if (needLowerUrl) url.lowercase(Locale.US) else ""
 
-        if (blockedDomains.matchesHost(host)) return true
-        return blockedPatterns.isNotEmpty() && matchesPatternList(lowerUrl, blockedPatterns)
+        if (allowedPatterns.isNotEmpty() && matchesPatternList(lowerUrl, allowedPatterns)) {
+            return AdblockDecision(false)
+        }
+
+        val normalizedPageHost = pageHost?.lowercase(Locale.US)?.trimEnd('.')
+        val isTp = if (conditionalAllowRules.isNotEmpty() || conditionalBlockRules.isNotEmpty()) {
+            isThirdParty(host, normalizedPageHost)
+        } else {
+            false
+        }
+
+        if (conditionalAllowRules.isNotEmpty()) {
+            for (i in conditionalAllowRules.indices) {
+                if (matchesConditionalRule(conditionalAllowRules[i], host, lowerUrl, normalizedPageHost, isTp)) {
+                    return AdblockDecision(false)
+                }
+            }
+        }
+
+        if (conditionalBlockRules.isNotEmpty()) {
+            for (i in conditionalBlockRules.indices) {
+                val rule = conditionalBlockRules[i]
+                if (matchesConditionalRule(rule, host, lowerUrl, normalizedPageHost, isTp)) {
+                    return AdblockDecision(
+                        blocked = true,
+                        surrogate = AdblockSurrogates.resolveForBlockedUrl(url, rule.redirectName)
+                    )
+                }
+            }
+        }
+
+        if (blockedDomains.matchesHost(host) ||
+            (blockedPatterns.isNotEmpty() && matchesPatternList(lowerUrl, blockedPatterns))
+        ) {
+            return AdblockDecision(
+                blocked = true,
+                surrogate = AdblockSurrogates.resolveForBlockedUrl(url)
+            )
+        }
+        return AdblockDecision(false)
     }
+
+    fun shouldBlock(url: String, pageHost: String? = null): Boolean =
+        evaluate(url, pageHost).blocked
 
     fun getCosmeticCss(pageHost: String?): String {
         val selectors = LinkedHashSet<String>(64)
@@ -135,6 +195,52 @@ class AdblockSnapshot(
                 searchFrom = idx + part.length
             }
             return true
+        }
+
+        private val TWO_PART_SLDS = setOf("co", "com", "net", "org", "edu", "gov", "ac")
+
+        private fun matchesConditionalRule(
+            rule: ConditionalNetworkRule,
+            requestHost: String,
+            lowerUrl: String,
+            pageHost: String?,
+            isThirdPartyRequest: Boolean
+        ): Boolean {
+            if (rule.thirdPartyOnly && !isThirdPartyRequest) return false
+            if (rule.firstPartyOnly && isThirdPartyRequest) return false
+            if (rule.includeDomains.isNotEmpty() && !hostMatchesAny(pageHost, rule.includeDomains)) return false
+            if (rule.excludeDomains.isNotEmpty() && hostMatchesAny(pageHost, rule.excludeDomains)) return false
+            return if (rule.domainOnly) {
+                requestHost == rule.pattern || requestHost.endsWith(".${rule.pattern}")
+            } else {
+                matchesPattern(lowerUrl, rule.pattern)
+            }
+        }
+
+        private fun hostMatchesAny(host: String?, domains: List<String>): Boolean {
+            if (host.isNullOrEmpty()) return false
+            for (i in domains.indices) {
+                val d = domains[i]
+                if (host == d || host.endsWith(".$d")) return true
+            }
+            return false
+        }
+
+        fun isThirdParty(requestHost: String, pageHost: String?): Boolean {
+            if (pageHost.isNullOrBlank()) return false
+            if (requestHost == pageHost) return false
+            return registrableDomain(requestHost) != registrableDomain(pageHost)
+        }
+
+        private fun registrableDomain(host: String): String {
+            val parts = host.split('.')
+            if (parts.size <= 2) return host
+            val sld = parts[parts.size - 2]
+            return if (parts.size >= 3 && parts[parts.size - 1].length == 2 && sld in TWO_PART_SLDS) {
+                "${parts[parts.size - 3]}.$sld.${parts[parts.size - 1]}"
+            } else {
+                "$sld.${parts[parts.size - 1]}"
+            }
         }
     }
 }

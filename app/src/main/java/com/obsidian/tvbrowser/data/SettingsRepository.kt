@@ -26,7 +26,7 @@ class SettingsRepository(context: Context) {
         val viewMode = BrowserViewMode.fromKey(prefs.getString(KEY_VIEW_MODE, BrowserViewMode.DESKTOP.key))
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
         val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
-        val builtInMediaPlayer = prefs.getBoolean(KEY_BUILTIN_MEDIA_PLAYER, true)
+        val builtInMediaPlayer = prefs.getBoolean(KEY_BUILTIN_MEDIA_PLAYER, false)
         val autoCatchMedia = prefs.getBoolean(KEY_AUTO_CATCH_MEDIA, false)
         return BrowserSettings(
             speedMode = speed,
@@ -92,7 +92,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_VIEW_MODE = "browser_view_mode"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
         private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
-        private const val KEY_BUILTIN_MEDIA_PLAYER = "builtin_media_player"
+        private const val KEY_BUILTIN_MEDIA_PLAYER = "external_tv_player_v2"
         private const val KEY_AUTO_CATCH_MEDIA = "auto_catch_media"
     }
 }

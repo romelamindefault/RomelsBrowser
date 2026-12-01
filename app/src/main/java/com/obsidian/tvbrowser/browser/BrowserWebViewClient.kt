@@ -8,7 +8,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.obsidian.tvbrowser.adblock.AdblockEngine
+import com.obsidian.tvbrowser.adblock.AdblockSurrogates
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
+import com.obsidian.tvbrowser.adblock.SurrogateType
 import com.obsidian.tvbrowser.media.DetectedMedia
 import com.obsidian.tvbrowser.media.MediaStreamDetector
 import com.obsidian.tvbrowser.media.PageMediaRegistry
@@ -23,6 +25,7 @@ class BrowserWebViewClient(
     private val isAdblockEnabled: () -> Boolean,
     private val isScriptletsEnabled: () -> Boolean,
     private val isWebpageBoostEnabled: () -> Boolean,
+    private val isBuiltInPlayerEnabled: () -> Boolean,
     private val isAutoCatchEnabled: () -> Boolean,
     private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
@@ -58,21 +61,19 @@ class BrowserWebViewClient(
             currentPageHost = UrlUtils.extractHost(url)
             currentPageUrl = url
         }
-        val blocked = adblockEngine.shouldBlockRequest(
+        val decision = adblockEngine.evaluateRequest(
             url = url,
             pageHost = currentPageHost,
             isMainFrame = isMainFrame,
             adblockEnabled = isAdblockEnabled()
         )
-        if (blocked) {
-            return WebResourceResponse(
-                "text/plain",
-                "utf-8",
-                ByteArrayInputStream(ByteArray(0))
+        if (decision.blocked) {
+            return AdblockSurrogates.toWebResourceResponse(
+                decision.surrogate ?: SurrogateType.EMPTY_TEXT
             )
         }
 
-        if (!isMainFrame) {
+        if (!isMainFrame && isBuiltInPlayerEnabled()) {
             val detected = MediaStreamDetector.detectFromUrl(
                 url = url,
                 pageUrl = currentPageUrl,
@@ -155,7 +156,9 @@ class BrowserWebViewClient(
                 WebViewScripts.buildSetAdblockEnabledScript(isAdblockEnabled()),
                 null
             )
-            view.evaluateJavascript(WebViewScripts.MEDIA_CATCHER_SCRIPT, null)
+            if (isBuiltInPlayerEnabled()) {
+                view.evaluateJavascript(WebViewScripts.MEDIA_CATCHER_SCRIPT, null)
+            }
             view.evaluateJavascript(WebViewScripts.AD_SKIP_HELPER_SCRIPT, null)
         }
 

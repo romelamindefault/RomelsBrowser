@@ -128,6 +128,28 @@ class AdblockRepository(context: Context) {
         return addedLists to rawRules.size
     }
 
+    fun addRecommendedBraveLists(): Int {
+        var added = 0
+        synchronized(lock) {
+            val current = _lists.value.toMutableList()
+            for (preset in DefaultRules.braveRecommendedLists()) {
+                val existingIdx = current.indexOfFirst { it.url.equals(preset.url, ignoreCase = true) }
+                if (existingIdx < 0) {
+                    current.add(preset)
+                    added++
+                } else if (!current[existingIdx].enabled) {
+                    current[existingIdx] = current[existingIdx].copy(enabled = true)
+                    added++
+                }
+            }
+            if (added > 0) {
+                saveListsLocked(current)
+                _lists.value = current
+            }
+        }
+        return added
+    }
+
     fun toggleList(id: String) {
         synchronized(lock) {
             val updated = _lists.value.map {

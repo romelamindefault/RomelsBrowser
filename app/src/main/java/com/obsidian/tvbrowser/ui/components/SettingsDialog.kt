@@ -76,6 +76,7 @@ fun SettingsDialog(
     onToggleAdblock: (Boolean) -> Unit,
     onToggleScriptlets: (Boolean) -> Unit,
     onUpdateAllLists: () -> Unit,
+    onAddBraveLists: () -> Unit,
     onToggleList: (String) -> Unit,
     onRemoveList: (String) -> Unit,
     onPasteRulesOrUrls: (String) -> Unit,
@@ -227,6 +228,7 @@ fun SettingsDialog(
                     onToggleAdblock = onToggleAdblock,
                     onToggleScriptlets = onToggleScriptlets,
                     onUpdateAllLists = onUpdateAllLists,
+                    onAddBraveLists = onAddBraveLists,
                     onToggleList = onToggleList,
                     onRemoveList = onRemoveList,
                     onPasteRulesOrUrls = onPasteRulesOrUrls,
@@ -352,20 +354,22 @@ private fun GeneralAndSpeedTab(
         )
 
         ToggleRow(
-            title = "Built-In Video & Audio Player",
-            subtitle = "Enables the D-pad Media3 player with Menu → Play & TV Player button (4K support)",
+            title = "External Media3 TV Player (Optional)",
+            subtitle = "Leave OFF for smooth Brave-style in-page video playback (zero player conflicts)",
             checked = settings.builtInMediaPlayerEnabled,
             focusScale = focusScale,
             onClick = { onToggleBuiltInMediaPlayer(!settings.builtInMediaPlayerEnabled) }
         )
 
-        ToggleRow(
-            title = "Auto-Open TV Player on Play",
-            subtitle = "Automatically catch videos on play (leave OFF on sites with pre-roll ads)",
-            checked = settings.autoCatchMediaEnabled,
-            focusScale = focusScale,
-            onClick = { onToggleAutoCatchMedia(!settings.autoCatchMediaEnabled) }
-        )
+        if (settings.builtInMediaPlayerEnabled) {
+            ToggleRow(
+                title = "Auto-Open TV Player on Play",
+                subtitle = "Automatically catch videos on play (leave OFF on sites with pre-roll ads)",
+                checked = settings.autoCatchMediaEnabled,
+                focusScale = focusScale,
+                onClick = { onToggleAutoCatchMedia(!settings.autoCatchMediaEnabled) }
+            )
+        }
 
         Column {
             SectionTitle("Website Mode")
@@ -511,6 +515,7 @@ private fun AdblockerTab(
     onToggleAdblock: (Boolean) -> Unit,
     onToggleScriptlets: (Boolean) -> Unit,
     onUpdateAllLists: () -> Unit,
+    onAddBraveLists: () -> Unit,
     onToggleList: (String) -> Unit,
     onRemoveList: (String) -> Unit,
     onPasteRulesOrUrls: (String) -> Unit,
@@ -563,17 +568,23 @@ private fun AdblockerTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TvActionButton(
-                    label = if (isUpdating) "Updating Lists..." else "Update All Lists",
+                    label = if (isUpdating) "Updating..." else "Update Lists",
                     focusScale = focusScale,
                     onClick = { if (!isUpdating) onUpdateAllLists() },
                     modifier = Modifier.weight(1f),
                     accent = true
                 )
                 TvActionButton(
-                    label = "Paste from Phone (QR)",
+                    label = "Add Brave Lists",
+                    focusScale = focusScale,
+                    onClick = { if (!isUpdating) onAddBraveLists() },
+                    modifier = Modifier.weight(1f)
+                )
+                TvActionButton(
+                    label = "QR Import",
                     focusScale = focusScale,
                     onClick = onOpenQrImport,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.85f)
                 )
             }
             if (!updateStatusMessage.isNullOrBlank()) {

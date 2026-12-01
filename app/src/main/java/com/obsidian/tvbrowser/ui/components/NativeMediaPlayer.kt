@@ -1518,6 +1518,8 @@ fun WebFullscreenFallbackHud(
     var interactionTick by remember { mutableIntStateOf(0) }
     var feedbackPill by remember { mutableStateOf<String?>(null) }
     var feedbackTick by remember { mutableIntStateOf(0) }
+    var webSpeedIdx by remember { mutableIntStateOf(0) }
+    val webSpeedLabels = listOf("1x", "1.25x", "1.5x", "2x", "0.75x")
 
     val primaryFocus = remember { FocusRequester() }
 
@@ -1739,6 +1741,27 @@ fun WebFullscreenFallbackHud(
                             },
                             modifier = Modifier.width(96.dp),
                             accent = !hasDetectedMedia || onOpenNativePlayer == null
+                        )
+                        TvActionButton(
+                            label = "Mute",
+                            focusScale = focusScale,
+                            onClick = {
+                                onAction("toggleMute")
+                                showToastPill("Mute / Unmute")
+                                interactionTick++
+                            },
+                            modifier = Modifier.width(68.dp)
+                        )
+                        TvActionButton(
+                            label = webSpeedLabels[webSpeedIdx],
+                            focusScale = focusScale,
+                            onClick = {
+                                webSpeedIdx = (webSpeedIdx + 1) % webSpeedLabels.size
+                                onAction("cycleSpeed")
+                                showToastPill("Speed ${webSpeedLabels[webSpeedIdx]}")
+                                interactionTick++
+                            },
+                            modifier = Modifier.width(64.dp)
                         )
                         TvActionButton(
                             label = "Cursor",

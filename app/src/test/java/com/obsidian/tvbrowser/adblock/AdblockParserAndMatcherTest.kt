@@ -42,7 +42,8 @@ class AdblockParserAndMatcherTest {
 
         assertTrue(snapshot.shouldBlock("https://doubleclick.net/ad.js"))
         assertTrue(snapshot.shouldBlock("https://pubads.g.doubleclick.net/gampad/ads"))
-        assertTrue(snapshot.shouldBlock("https://metrics.vendor.io/event"))
+        assertTrue(snapshot.shouldBlock("https://metrics.vendor.io/event", pageHost = "news.example.com"))
+        assertFalse(snapshot.shouldBlock("https://metrics.vendor.io/event", pageHost = "vendor.io"))
         assertFalse(snapshot.shouldBlock("https://mydoubleclick.net/safe.js"))
         assertFalse(snapshot.shouldBlock("https://vendor.io/home"))
     }
@@ -189,5 +190,56 @@ class AdblockParserAndMatcherTest {
 
         assertTrue(snapshot.getScriptletsForHost("example.com").isEmpty())
         assertTrue(snapshot.getCosmeticCss("youtube.com").contains(".ytd-ad-slot-renderer"))
+    }
+
+    @Test
+    fun conditionalRules_domain_thirdParty_redirects_and_braveScriptlets_workCorrectly() {
+        val rules = """
+            ||cdn.ads.net^${'$'}third-party,domain=video.com|~safe.video.com
+            ||partner.local/promo.js${'$'}1p,domain=mysite.org
+            ||imasdk.googleapis.com/js/sdkloader/ima3.js^${'$'}redirect=google-ima.js
+            */vast.xml${'$'}redirect=vast
+            ||ads.example.com/lib.js^${'$'}redirect=noopjs
+            @@||ads.example.com/lib.js^${'$'}domain=allow.example.com
+            video.com##+js(no-fetch-if, ads_config)
+            video.com##+js(no-xhr-if, /vast)
+            video.com##+js(nostif, adBlockCheck, 500)
+            video.com#%#//scriptlet('abort-current-inline-script', 'adInit', 'promoToken')
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        // Domain scoping & ~exclusion
+        assertTrue(snapshot.shouldBlock("https://sub.cdn.ads.net/ad.mp4", pageHost = "www.video.com"))
+        assertFalse(snapshot.shouldBlock("https://sub.cdn.ads.net/ad.mp4", pageHost = "safe.video.com"))
+        assertFalse(snapshot.shouldBlock("https://sub.cdn.ads.net/ad.mp4", pageHost = "other.com"))
+
+        // 3p vs 1p check
+        assertFalse(snapshot.shouldBlock("https://cdn.ads.net/self.js", pageHost = "cdn.ads.net"))
+        assertTrue(snapshot.shouldBlock("https://mysite.org/partner/partner.local/promo.js", pageHost = "mysite.org"))
+        assertFalse(snapshot.shouldBlock("https://mysite.org/partner/partner.local/promo.js", pageHost = "external.org"))
+
+        // Surrogate redirect responses
+        val imaDecision = snapshot.evaluate("https://imasdk.googleapis.com/js/sdkloader/ima3.js", "video.com")
+        assertTrue(imaDecision.blocked)
+        assertEquals(SurrogateType.IMA3_SURROGATE, imaDecision.surrogate)
+
+        val vastDecision = snapshot.evaluate("https://ad.server.com/tag/vast.xml?correlator=1", "video.com")
+        assertTrue(vastDecision.blocked)
+        assertEquals(SurrogateType.EMPTY_VAST, vastDecision.surrogate)
+
+        val noopDecision = snapshot.evaluate("https://ads.example.com/lib.js", "video.com")
+        assertTrue(noopDecision.blocked)
+        assertEquals(SurrogateType.NOOP_JS, noopDecision.surrogate)
+
+        // Exception with $domain= overrides block on allow.example.com
+        assertFalse(snapshot.shouldBlock("https://ads.example.com/lib.js", "allow.example.com"))
+
+        // Brave / uBO scriptlet names normalized
+        val scriptlets = snapshot.getScriptletsForHost("m.video.com")
+        assertTrue(scriptlets.any { it.name == "no-fetch-if" && it.args == listOf("ads_config") })
+        assertTrue(scriptlets.any { it.name == "no-xhr-if" && it.args == listOf("/vast") })
+        assertTrue(scriptlets.any { it.name == "no-setTimeout-if" && it.args == listOf("adBlockCheck", "500") })
+        assertTrue(scriptlets.any { it.name == "abort-current-inline-script" && it.args == listOf("adInit", "promoToken") })
     }
 }

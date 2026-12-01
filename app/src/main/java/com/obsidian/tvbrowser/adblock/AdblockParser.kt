@@ -11,6 +11,8 @@ class AdblockRuleBuilder {
     private val globalCosmetic = LinkedHashSet<String>(256)
     private val domainCosmetic = HashMap<String, LinkedHashSet<String>>(256)
     private val domainScriptlets = HashMap<String, LinkedHashSet<ScriptletRule>>(128)
+    private val conditionalBlockRules = ArrayList<ConditionalNetworkRule>(64)
+    private val conditionalAllowRules = ArrayList<ConditionalNetworkRule>(32)
 
     fun parseText(content: String): AdblockRuleBuilder {
         content.lineSequence().forEach { parseLine(it) }
@@ -113,16 +115,52 @@ class AdblockRuleBuilder {
     private fun parseNetworkRule(rawRule: String, isException: Boolean) {
         if (rawRule.isEmpty()) return
 
-        // Strip trailing $options if present, skipping regex literals (/.../)
+        var thirdPartyOnly = false
+        var firstPartyOnly = false
+        val includeDomains = ArrayList<String>(2)
+        val excludeDomains = ArrayList<String>(2)
+        var redirectName: String? = null
+        var sawDomainOption = false
+
+        // Parse trailing $options if present, skipping regex literals (/.../)
         var rule = rawRule
         if (!rule.startsWith("/")) {
             val dollarIdx = rule.lastIndexOf('$')
             if (dollarIdx > 0) {
                 val options = rule.substring(dollarIdx + 1).lowercase(Locale.US)
-                // Skip domain-scoped or negated-option rules we cannot evaluate accurately
-                if (options.contains("domain=") || options.contains("popup") || options.contains("csp=")) {
-                    return
+                for (rawOpt in options.split(',')) {
+                    val opt = rawOpt.trim()
+                    if (opt.isEmpty()) continue
+                    when {
+                        opt == "popup" || opt == "popunder" || opt == "document" ||
+                            opt == "generichide" || opt == "elemhide" || opt == "badfilter" ||
+                            opt.startsWith("csp=") || opt.startsWith("removeparam=") -> return
+                        opt == "third-party" || opt == "3p" -> thirdPartyOnly = true
+                        opt == "~third-party" || opt == "~3p" || opt == "1p" || opt == "first-party" -> firstPartyOnly = true
+                        opt.startsWith("redirect=") -> {
+                            redirectName = opt.substring("redirect=".length).trim().ifEmpty { null }
+                        }
+                        opt.startsWith("redirect-rule=") -> {
+                            redirectName = opt.substring("redirect-rule=".length).trim().ifEmpty { null }
+                        }
+                        opt.startsWith("domain=") -> {
+                            sawDomainOption = true
+                            val rawDomains = opt.substring("domain=".length).split('|')
+                            for (rawDom in rawDomains) {
+                                val d = rawDom.trim()
+                                if (d.isEmpty()) continue
+                                if (d.startsWith("~")) {
+                                    val cleanD = d.substring(1).trim().trimEnd('.')
+                                    if (isValidDomain(cleanD)) excludeDomains.add(cleanD)
+                                } else {
+                                    val cleanD = d.trimEnd('.')
+                                    if (isValidDomain(cleanD)) includeDomains.add(cleanD)
+                                }
+                            }
+                        }
+                    }
                 }
+                if (sawDomainOption && includeDomains.isEmpty() && excludeDomains.isEmpty()) return
                 rule = rule.substring(0, dollarIdx)
             }
         } else if (rule.endsWith("/") && rule.length > 2) {
@@ -132,6 +170,15 @@ class AdblockRuleBuilder {
 
         rule = rule.trim().lowercase(Locale.US)
         if (rule.isEmpty()) return
+
+        val hasConditions = thirdPartyOnly ||
+            firstPartyOnly ||
+            includeDomains.isNotEmpty() ||
+            excludeDomains.isNotEmpty() ||
+            redirectName != null
+
+        var targetPattern: String? = null
+        var isDomainOnly = false
 
         if (rule.startsWith("||")) {
             val body = rule.substring(2)
@@ -144,45 +191,62 @@ class AdblockRuleBuilder {
             if (hasOnlyDomainBoundary) {
                 val dom = body.substring(0, caretIdx).trimEnd('.')
                 if (isValidDomain(dom)) {
-                    if (isException) allowedDomains.add(dom) else blockedDomains.add(dom)
+                    targetPattern = dom
+                    isDomainOnly = true
                 }
-                return
-            }
-
-            // Domain without caret or with path, e.g. ||example.com or ||example.com/ads*
-            if (caretIdx < 0 && slashIdx < 0 && !body.contains('*') && isValidDomain(body)) {
-                if (isException) allowedDomains.add(body) else blockedDomains.add(body)
-                return
-            }
-
-            // Convert ||domain/path^ or ||domain^/path to URL pattern
-            val normalizedPattern = body.trimEnd('^').replace("^", "/")
-            if (normalizedPattern.length >= 3) {
-                if (isException) {
-                    allowedPatterns.add(normalizedPattern)
-                } else if (blockedPatterns.size < MAX_BLOCKED_PATTERNS) {
-                    blockedPatterns.add(normalizedPattern)
+            } else if (caretIdx < 0 && slashIdx < 0 && !body.contains('*') && isValidDomain(body)) {
+                targetPattern = body
+                isDomainOnly = true
+            } else {
+                val normalizedPattern = body.trimEnd('^').replace("^", "/")
+                if (normalizedPattern.length >= 3) {
+                    targetPattern = normalizedPattern
                 }
             }
-            return
+        } else {
+            val trimmedRule = rule.trimStart('|').trimEnd('^', '|')
+            if (!trimmedRule.contains('/') && !trimmedRule.contains('*') && !trimmedRule.contains('?') &&
+                isValidDomain(trimmedRule)
+            ) {
+                targetPattern = trimmedRule
+                isDomainOnly = true
+            } else {
+                val cleanPattern = trimmedRule.replace("^", "/")
+                if (cleanPattern.length >= 4 && !cleanPattern.all { it == '*' || it == '/' }) {
+                    targetPattern = cleanPattern
+                }
+            }
         }
 
-        // Plain domain line (like from domain-only blocklists)
-        val trimmedRule = rule.trimStart('|').trimEnd('^', '|')
-        if (!trimmedRule.contains('/') && !trimmedRule.contains('*') && !trimmedRule.contains('?') &&
-            isValidDomain(trimmedRule)
-        ) {
-            if (isException) allowedDomains.add(trimmedRule) else blockedDomains.add(trimmedRule)
-            return
-        }
+        val finalPattern = targetPattern ?: return
 
-        // URL substring or wildcard pattern (e.g. /ads/banner, doubleclick.net/pagead, *adserver*)
-        val cleanPattern = trimmedRule.replace("^", "/")
-        if (cleanPattern.length >= 4 && !cleanPattern.all { it == '*' || it == '/' }) {
+        if (hasConditions) {
+            val condRule = ConditionalNetworkRule(
+                pattern = finalPattern,
+                domainOnly = isDomainOnly,
+                thirdPartyOnly = thirdPartyOnly,
+                firstPartyOnly = firstPartyOnly,
+                includeDomains = if (includeDomains.isEmpty()) emptyList() else includeDomains.toList(),
+                excludeDomains = if (excludeDomains.isEmpty()) emptyList() else excludeDomains.toList(),
+                redirectName = redirectName
+            )
             if (isException) {
-                allowedPatterns.add(cleanPattern)
+                if (conditionalAllowRules.size < MAX_CONDITIONAL_RULES) {
+                    conditionalAllowRules.add(condRule)
+                }
+            } else if (conditionalBlockRules.size < MAX_CONDITIONAL_RULES) {
+                conditionalBlockRules.add(condRule)
+            }
+            return
+        }
+
+        if (isDomainOnly) {
+            if (isException) allowedDomains.add(finalPattern) else blockedDomains.add(finalPattern)
+        } else {
+            if (isException) {
+                allowedPatterns.add(finalPattern)
             } else if (blockedPatterns.size < MAX_BLOCKED_PATTERNS) {
-                blockedPatterns.add(cleanPattern)
+                blockedPatterns.add(finalPattern)
             }
         }
     }
@@ -217,6 +281,10 @@ class AdblockRuleBuilder {
             "set", "set-constant" -> "set-constant"
             "aopr", "abort-on-property-read" -> "abort-on-property-read"
             "nowoif", "no-window-open-if", "prevent-window-open", "window.open-defuser" -> "prevent-window-open"
+            "no-fetch-if", "prevent-fetch" -> "no-fetch-if"
+            "no-xhr-if", "prevent-xhr" -> "no-xhr-if"
+            "no-settimeout-if", "nostif", "prevent-settimeout", "settimeout-defuser" -> "no-setTimeout-if"
+            "abort-current-inline-script", "acis", "abort-current-script" -> "abort-current-inline-script"
             else -> null
         }
     }
@@ -285,12 +353,15 @@ class AdblockRuleBuilder {
             allowedPatterns = allowedPatterns.toList(),
             globalCosmeticSelectors = globalCosmetic.toList(),
             domainCosmeticSelectors = domainMap,
-            domainScriptlets = scriptletMap
+            domainScriptlets = scriptletMap,
+            conditionalBlockRules = conditionalBlockRules.toList(),
+            conditionalAllowRules = conditionalAllowRules.toList()
         )
     }
 
     companion object {
         private const val MAX_BLOCKED_PATTERNS = 25_000
+        private const val MAX_CONDITIONAL_RULES = 12_000
         private const val MAX_GLOBAL_COSMETIC = 1_500
         private const val MAX_DOMAIN_COSMETIC_ENTRIES = 12_000
         private const val MAX_DOMAIN_SCRIPTLET_DOMAINS = 4_000

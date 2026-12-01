@@ -56,25 +56,32 @@ class AdblockEngine(private val repository: AdblockRepository) {
         _stats.value = built.stats
     }
 
+    fun evaluateRequest(
+        url: String,
+        pageHost: String?,
+        isMainFrame: Boolean,
+        adblockEnabled: Boolean
+    ): AdblockDecision {
+        if (!adblockEnabled || isMainFrame) return AdblockDecision(false)
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) {
+            return AdblockDecision(false)
+        }
+        val decision = snapshot.evaluate(url, pageHost)
+        if (decision.blocked) {
+            _pageBlockedCount.value = pageBlockedCounter.incrementAndGet()
+            _totalBlockedCount.value = totalBlockedCounter.incrementAndGet()
+        }
+        return decision
+    }
+
     fun shouldBlockRequest(
         url: String,
         pageHost: String?,
         isMainFrame: Boolean,
         adblockEnabled: Boolean
-    ): Boolean {
-        if (!adblockEnabled || isMainFrame) return false
-        if (!url.startsWith("http://", ignoreCase = true) &&
-            !url.startsWith("https://", ignoreCase = true)
-        ) {
-            return false
-        }
-        val blocked = snapshot.shouldBlock(url, pageHost)
-        if (blocked) {
-            _pageBlockedCount.value = pageBlockedCounter.incrementAndGet()
-            _totalBlockedCount.value = totalBlockedCounter.incrementAndGet()
-        }
-        return blocked
-    }
+    ): Boolean = evaluateRequest(url, pageHost, isMainFrame, adblockEnabled).blocked
 
     fun resetPageBlockedCount() {
         pageBlockedCounter.set(0)

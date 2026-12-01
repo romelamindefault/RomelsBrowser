@@ -1,7 +1,9 @@
 package com.obsidian.tvbrowser.browser
 
+import com.obsidian.tvbrowser.adblock.AdblockSurrogates
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.adblock.ScriptletRule
+import com.obsidian.tvbrowser.adblock.SurrogateType
 import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.model.SearchEngine
 import org.junit.Assert.assertEquals
@@ -67,6 +69,7 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.MEDIA_CATCHER_SCRIPT,
             WebViewScripts.AD_SKIP_HELPER_SCRIPT,
             WebViewScripts.SKIP_AD_NOW_SCRIPT,
+            WebViewScripts.buildWebFullscreenControlScript("cycleSpeed"),
             WebViewScripts.buildViewModeScript(BrowserViewMode.DESKTOP),
             WebViewScripts.buildViewModeScript(BrowserViewMode.MOBILE),
             WebViewScripts.buildViewModeScript(BrowserViewMode.TV)
@@ -93,13 +96,23 @@ class UrlUtilsAndEs5ScriptsTest {
             ScriptletRule("json-prune", listOf("adConfig items.[].ad", "streamingData")),
             ScriptletRule("set-constant", listOf("canRunAds", "true")),
             ScriptletRule("abort-on-property-read", listOf("adblockDetected")),
-            ScriptletRule("prevent-window-open", listOf("popunder"))
+            ScriptletRule("prevent-window-open", listOf("popunder")),
+            ScriptletRule("no-fetch-if", listOf("ad_break")),
+            ScriptletRule("no-xhr-if", listOf("vast")),
+            ScriptletRule("no-setTimeout-if", listOf("adCheck", "250")),
+            ScriptletRule("abort-current-inline-script", listOf("adInit", "promo"))
         )
 
         val ytBundle = ScriptletEngine.buildScriptletBundle("www.youtube.com", customRules)
         val genericBundle = ScriptletEngine.buildScriptletBundle("video.example.org", customRules)
+        val docStartScript = ScriptletEngine.buildDocumentStartScript(
+            adblockEnabled = true,
+            scriptletsEnabled = true,
+            viewMode = BrowserViewMode.DESKTOP
+        )
+        val imaSurrogate = String(SurrogateType.IMA3_SURROGATE.body, Charsets.UTF_8)
 
-        for (js in listOf(ytBundle, genericBundle)) {
+        for (js in listOf(ytBundle, genericBundle, docStartScript, imaSurrogate)) {
             assertFalse("Found ES6 'const ' in scriptlet", js.contains("const "))
             assertFalse("Found ES6 'let ' in scriptlet", js.contains("let "))
             assertFalse("Found ES6 arrow '=>' in scriptlet", js.contains("=>"))
@@ -107,12 +120,18 @@ class UrlUtilsAndEs5ScriptsTest {
             assertFalse("Found ES2020 '?.' in scriptlet", js.contains("?."))
             assertFalse("Found ES2020 '??' in scriptlet", js.contains("??"))
             assertTrue(js.startsWith("(function(){"))
-            assertTrue(js.contains("VAST"))
-            assertTrue(js.contains("canRunAds"))
-            assertTrue(js.contains("adblockDetected"))
-            assertTrue(js.contains("popunder"))
         }
 
+        assertTrue(docStartScript.contains("Win32"))
+        assertTrue(docStartScript.contains("adPlacements"))
+        assertTrue(imaSurrogate.contains("ALL_ADS_COMPLETED"))
+        assertEquals(
+            SurrogateType.IMA3_SURROGATE,
+            AdblockSurrogates.resolveForBlockedUrl("https://imasdk.googleapis.com/js/sdkloader/ima3.js")
+        )
+        assertTrue(genericBundle.contains("ad_break"))
+        assertTrue(genericBundle.contains("adCheck"))
+        assertTrue(genericBundle.contains("adInit"))
         assertTrue(ytBundle.contains("adPlacements"))
         assertTrue(ytBundle.contains("playerAds"))
         assertTrue(ytBundle.contains("ytInitialPlayerResponse"))

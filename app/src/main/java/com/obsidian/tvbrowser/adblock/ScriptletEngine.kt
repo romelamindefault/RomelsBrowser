@@ -1,6 +1,7 @@
 package com.obsidian.tvbrowser.adblock
 
 import com.obsidian.tvbrowser.browser.WebViewScripts
+import com.obsidian.tvbrowser.model.BrowserViewMode
 import java.util.Locale
 
 /**
@@ -39,6 +40,27 @@ object ScriptletEngine {
             appendCustomRule(sb, customRules[i])
         }
         sb.append("}catch(e){}})();")
+        return sb.toString()
+    }
+
+    fun buildDocumentStartScript(
+        adblockEnabled: Boolean,
+        scriptletsEnabled: Boolean,
+        viewMode: BrowserViewMode
+    ): String {
+        val sb = StringBuilder(6144)
+        sb.append(WebViewScripts.buildViewModeScript(viewMode))
+        if (adblockEnabled && scriptletsEnabled) {
+            sb.append("(function(){try{")
+            appendCoreBootScript(sb)
+            sb.append(
+                "var h=(window.location&&window.location.hostname)?window.location.hostname.toLowerCase():'';" +
+                    "if(h==='youtube.com'||h.slice(-12)==='.youtube.com'||h==='youtu.be'||h==='youtube-nocookie.com'||h.slice(-19)==='.youtube-nocookie.com'){"
+            )
+            appendYouTubeAdScriptlet(sb)
+            sb.append("}")
+            sb.append("}catch(e){}})();")
+        }
         return sb.toString()
     }
 
@@ -127,6 +149,8 @@ object ScriptletEngine {
                 "if(u.indexOf('youtube.com/get_midroll_info')>=0){return true;}" +
                 "if(u.indexOf('/vast.xml')>=0||u.indexOf('/vmap.xml')>=0){return true;}" +
                 "if(u.indexOf('vad_type=')>=0||u.indexOf('ad_break=')>=0){return true;}" +
+                "var extra=['exoclick.','exosrv.','trafficjunky.','tsyndicate.','realsrv.','juicyads.','adsterra.','propellerads.','hilltopads.','clickadu.','vidazoo.','connatix.','teads.tv','aniview.','cedato.','spotxchange.','springserve.','/vpaid','/preroll','/midroll','/postroll','/advideo','/video_ad'];" +
+                "for(var ei=0;ei<extra.length;ei++){if(u.indexOf(extra[ei])>=0){return true;}}" +
                 "}catch(e){}" +
                 "return false;" +
                 "}" +
@@ -200,6 +224,11 @@ object ScriptletEngine {
                 "}catch(e){}" +
                 "try{if(typeof window.canRunAds==='undefined'){window.canRunAds=true;}}catch(e){}" +
                 "try{if(typeof window.isAdBlockActive==='undefined'){window.isAdBlockActive=false;}}catch(e){}" +
+                "try{" +
+                "var noopBab={on:function(det,fn){if(!det&&typeof fn==='function'){setTimeout(fn,0);}return this;},onDetected:function(){return this;},onNotDetected:function(fn){if(typeof fn==='function'){setTimeout(fn,0);}return this;},check:function(){return false;},emitEvent:function(){return this;},clearEvent:function(){}};" +
+                "if(typeof window.blockAdBlock==='undefined'){window.blockAdBlock=noopBab;}" +
+                "if(typeof window.fuckAdBlock==='undefined'){window.fuckAdBlock=noopBab;}" +
+                "}catch(e){}" +
                 "}"
         )
     }
@@ -380,6 +409,141 @@ object ScriptletEngine {
                         "};" +
                         "}catch(e){}" +
                         "})('$escapedNeedle');" +
+                        "}"
+                )
+            }
+
+            "no-fetch-if" -> {
+                val needle = rule.args.getOrNull(0)?.trim().orEmpty().trim('/').lowercase(Locale.US)
+                if (needle.isEmpty()) return
+                val escapedNeedle = WebViewScripts.escapeForJsSingleQuotedString(needle)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(matchNeedle){" +
+                        "try{" +
+                        "if(typeof window.fetch==='function'){" +
+                        "var prevFetch=window.fetch;" +
+                        "window.fetch=function(input){" +
+                        "var u='';" +
+                        "try{u=((input&&typeof input==='object'&&input.url)?input.url:String(input||'')).toLowerCase();}catch(e){}" +
+                        "if(u.indexOf(matchNeedle)>=0&&typeof Response==='function'){" +
+                        "return Promise.resolve(new Response('',{status:200,headers:{'Content-Type':'text/plain'}}));" +
+                        "}" +
+                        "return prevFetch.apply(window,arguments);" +
+                        "};" +
+                        "}" +
+                        "}catch(e){}" +
+                        "})('$escapedNeedle');" +
+                        "}"
+                )
+            }
+
+            "no-xhr-if" -> {
+                val needle = rule.args.getOrNull(0)?.trim().orEmpty().trim('/').lowercase(Locale.US)
+                if (needle.isEmpty()) return
+                val escapedNeedle = WebViewScripts.escapeForJsSingleQuotedString(needle)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(matchNeedle){" +
+                        "try{" +
+                        "if(window.XMLHttpRequest&&XMLHttpRequest.prototype){" +
+                        "var prevOpen=XMLHttpRequest.prototype.open;" +
+                        "var prevSend=XMLHttpRequest.prototype.send;" +
+                        "XMLHttpRequest.prototype.open=function(m,url){" +
+                        "var u=url?String(url).toLowerCase():'';" +
+                        "if(u.indexOf(matchNeedle)>=0){this.__obsBlockXhr=true;}" +
+                        "return prevOpen.apply(this,arguments);" +
+                        "};" +
+                        "XMLHttpRequest.prototype.send=function(){" +
+                        "if(this.__obsBlockXhr){" +
+                        "var xhr=this;" +
+                        "setTimeout(function(){" +
+                        "try{" +
+                        "Object.defineProperty(xhr,'readyState',{configurable:true,value:4});" +
+                        "Object.defineProperty(xhr,'status',{configurable:true,value:200});" +
+                        "Object.defineProperty(xhr,'responseText',{configurable:true,value:''});" +
+                        "Object.defineProperty(xhr,'response',{configurable:true,value:''});" +
+                        "if(typeof xhr.onreadystatechange==='function'){xhr.onreadystatechange();}" +
+                        "if(typeof xhr.onload==='function'){xhr.onload();}" +
+                        "}catch(e){}" +
+                        "},0);" +
+                        "return;" +
+                        "}" +
+                        "return prevSend.apply(this,arguments);" +
+                        "};" +
+                        "}" +
+                        "}catch(e){}" +
+                        "})('$escapedNeedle');" +
+                        "}"
+                )
+            }
+
+            "no-setTimeout-if" -> {
+                val needle = rule.args.getOrNull(0)?.trim().orEmpty().trim('/')
+                if (needle.isEmpty()) return
+                val delayFilter = rule.args.getOrNull(1)?.trim().orEmpty()
+                val escapedNeedle = WebViewScripts.escapeForJsSingleQuotedString(needle)
+                val escapedDelay = WebViewScripts.escapeForJsSingleQuotedString(delayFilter)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(matchNeedle,matchDelay){" +
+                        "try{" +
+                        "if(typeof window.setTimeout==='function'){" +
+                        "var prevSt=window.setTimeout;" +
+                        "window.setTimeout=function(fn,delay){" +
+                        "try{" +
+                        "var bodyStr=fn?String(fn):'';" +
+                        "var delayOk=!matchDelay||String(delay||0)===matchDelay;" +
+                        "if(delayOk&&bodyStr.indexOf(matchNeedle)>=0){return 0;}" +
+                        "}catch(e){}" +
+                        "return prevSt.apply(window,arguments);" +
+                        "};" +
+                        "}" +
+                        "}catch(e){}" +
+                        "})('$escapedNeedle','$escapedDelay');" +
+                        "}"
+                )
+            }
+
+            "abort-current-inline-script" -> {
+                val propPath = rule.args.getOrNull(0)?.trim().orEmpty()
+                if (propPath.isEmpty()) return
+                val scriptNeedle = rule.args.getOrNull(1)?.trim().orEmpty().trim('/')
+                val escapedPath = WebViewScripts.escapeForJsSingleQuotedString(propPath)
+                val escapedNeedle = WebViewScripts.escapeForJsSingleQuotedString(scriptNeedle)
+                sb.append(
+                    "if(!window.__obsAppliedRules['$escapedKey']){" +
+                        "window.__obsAppliedRules['$escapedKey']=true;" +
+                        "(function(p,matchNeedle){" +
+                        "try{" +
+                        "var parts=p.split('.');" +
+                        "var obj=window;" +
+                        "for(var i=0;i<parts.length-1;i++){" +
+                        "var k=parts[i];if(!k){return;}" +
+                        "if(!obj[k]||typeof obj[k]!=='object'){obj[k]={};}" +
+                        "obj=obj[k];" +
+                        "}" +
+                        "var leaf=parts[parts.length-1];" +
+                        "if(leaf){" +
+                        "var stored=obj[leaf];" +
+                        "Object.defineProperty(obj,leaf,{" +
+                        "configurable:true," +
+                        "get:function(){" +
+                        "var cs=document.currentScript;" +
+                        "var txt=cs?(cs.textContent||''):'';" +
+                        "if(!matchNeedle||(cs&&!cs.src&&txt.indexOf(matchNeedle)>=0)){" +
+                        "throw new ReferenceError('Ad rule abort');" +
+                        "}" +
+                        "return stored;" +
+                        "}," +
+                        "set:function(v){stored=v;}" +
+                        "});" +
+                        "}" +
+                        "}catch(e){}" +
+                        "})('$escapedPath','$escapedNeedle');" +
                         "}"
                 )
             }

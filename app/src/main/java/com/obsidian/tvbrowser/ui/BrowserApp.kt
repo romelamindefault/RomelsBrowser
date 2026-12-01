@@ -50,6 +50,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockRepository
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
@@ -176,6 +179,31 @@ fun BrowserApp(
 
     var isUpdatingLists by remember { mutableStateOf(false) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    var docStartScriptHandler by remember { mutableStateOf<ScriptHandler?>(null) }
+
+    fun triggerListUpdate() {
+        if (isUpdatingLists) return
+        isUpdatingLists = true
+        updateStatusMessage = "Downloading enabled filter lists..."
+        scope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                adblockRepo.updateAllLists { msg ->
+                    scope.launch(Dispatchers.Main) {
+                        updateStatusMessage = msg
+                    }
+                }
+            }
+            withContext(Dispatchers.IO) {
+                adblockEngine.reloadFromDiskSync()
+            }
+            isUpdatingLists = false
+            updateStatusMessage = if (summary.failCount == 0) {
+                "Updated ${summary.successCount} list(s)."
+            } else {
+                "Updated ${summary.successCount}, failed ${summary.failCount}."
+            }
+        }
+    }
 
     var latestAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
     var latestScriptletsEnabled by remember { mutableStateOf(settings.scriptletsEnabled) }
@@ -252,11 +280,20 @@ fun BrowserApp(
         }
     }
 
-    LaunchedEffect(settings.adblockEnabled, settings.scriptletsEnabled) {
-        controller.cursorLayout?.webView?.evaluateJavascript(
-            WebViewScripts.buildSetAdblockEnabledScript(settings.adblockEnabled),
-            null
-        )
+    LaunchedEffect(settings.adblockEnabled, settings.scriptletsEnabled, settings.viewMode) {
+        controller.cursorLayout?.webView?.let { wv ->
+            docStartScriptHandler = installDocumentStartScript(
+                webView = wv,
+                adblockEnabled = settings.adblockEnabled,
+                scriptletsEnabled = settings.scriptletsEnabled,
+                viewMode = settings.viewMode,
+                previousHandler = docStartScriptHandler
+            )
+            wv.evaluateJavascript(
+                WebViewScripts.buildSetAdblockEnabledScript(settings.adblockEnabled),
+                null
+            )
+        }
         if (!controller.isHomeScreen) {
             val host = UrlUtils.extractHost(currentUrl)
             val css = if (settings.adblockEnabled) adblockEngine.getCosmeticCss(host) else ""
@@ -387,6 +424,7 @@ fun BrowserApp(
                         isAdblockEnabled = { latestAdblockEnabled },
                         isScriptletsEnabled = { latestScriptletsEnabled },
                         isWebpageBoostEnabled = { latestWebpageBoost },
+                        isBuiltInPlayerEnabled = { latestBuiltInMediaPlayer },
                         isAutoCatchEnabled = { latestBuiltInMediaPlayer && latestAutoCatchMedia },
                         onPageStartedCallback = { url, back, fwd ->
                             currentUrl = url
@@ -448,6 +486,13 @@ fun BrowserApp(
                         chromeClient = chromeClient,
                         mediaJsBridge = jsBridge,
                         viewMode = settings.viewMode
+                    )
+                    docStartScriptHandler = installDocumentStartScript(
+                        webView = cursorLayout.webView,
+                        adblockEnabled = settings.adblockEnabled,
+                        scriptletsEnabled = settings.scriptletsEnabled,
+                        viewMode = settings.viewMode,
+                        previousHandler = docStartScriptHandler
                     )
                     controller.cursorLayout = cursorLayout
                     controller.webChromeClient = chromeClient
@@ -554,7 +599,7 @@ fun BrowserApp(
                     viewMode = settings.viewMode,
                     adblockEnabled = settings.adblockEnabled,
                     pageBlockedCount = pageBlockedCount,
-                    hasDetectedMedia = controller.detectedStreams.isNotEmpty(),
+                    hasDetectedMedia = settings.builtInMediaPlayerEnabled && controller.detectedStreams.isNotEmpty(),
                     onPlayDetectedMedia = {
                         controller.detectedStreams.firstOrNull()?.let { controller.launchMedia(it) }
                     },
@@ -643,27 +688,16 @@ fun BrowserApp(
                     },
                     onToggleAdblock = { settingsRepo.setAdblockEnabled(it) },
                     onToggleScriptlets = { settingsRepo.setScriptletsEnabled(it) },
-                    onUpdateAllLists = {
-                        isUpdatingLists = true
-                        updateStatusMessage = "Downloading enabled filter lists..."
-                        scope.launch {
-                            val summary = withContext(Dispatchers.IO) {
-                                adblockRepo.updateAllLists { msg ->
-                                    scope.launch(Dispatchers.Main) {
-                                        updateStatusMessage = msg
-                                    }
-                                }
-                            }
-                            withContext(Dispatchers.IO) {
-                                adblockEngine.reloadFromDiskSync()
-                            }
-                            isUpdatingLists = false
-                            updateStatusMessage = if (summary.failCount == 0) {
-                                "Updated ${summary.successCount} list(s)."
-                            } else {
-                                "Updated ${summary.successCount}, failed ${summary.failCount}."
-                            }
+                    onUpdateAllLists = { triggerListUpdate() },
+                    onAddBraveLists = {
+                        val added = adblockRepo.addRecommendedBraveLists()
+                        adblockEngine.reloadFromDiskAsync()
+                        updateStatusMessage = if (added > 0) {
+                            "Added/enabled $added Brave/uBlock list(s). Syncing..."
+                        } else {
+                            "Brave/uBlock lists already active. Syncing..."
                         }
+                        triggerListUpdate()
                     },
                     onToggleList = { id ->
                         adblockRepo.toggleList(id)
@@ -844,4 +878,26 @@ private fun configureWebView(
         }
     }
     applyViewModeToWebView(webView, viewMode)
+}
+
+private fun installDocumentStartScript(
+    webView: WebView,
+    adblockEnabled: Boolean,
+    scriptletsEnabled: Boolean,
+    viewMode: BrowserViewMode,
+    previousHandler: ScriptHandler?
+): ScriptHandler? {
+    runCatching { previousHandler?.remove() }
+    return runCatching {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val script = ScriptletEngine.buildDocumentStartScript(
+                adblockEnabled = adblockEnabled,
+                scriptletsEnabled = scriptletsEnabled,
+                viewMode = viewMode
+            )
+            WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+        } else {
+            null
+        }
+    }.getOrNull()
 }

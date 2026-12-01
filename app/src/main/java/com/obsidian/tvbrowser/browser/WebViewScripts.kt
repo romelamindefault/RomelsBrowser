@@ -114,6 +114,7 @@ object WebViewScripts {
             "else if(act==='seekForward'){target.currentTime=(target.currentTime||0)+10;}" +
             "else if(act==='seekBack'){var nt=(target.currentTime||0)-10;target.currentTime=nt<0?0:nt;}" +
             "else if(act==='toggleMute'){target.muted=!target.muted;}" +
+            "else if(act==='cycleSpeed'){var spds=[1,1.25,1.5,2,0.75];var cur=target.playbackRate||1;var idx=spds.indexOf(cur);target.playbackRate=spds[(idx+1)%spds.length];}" +
             "}catch(e){}" +
             "})();"
     }
