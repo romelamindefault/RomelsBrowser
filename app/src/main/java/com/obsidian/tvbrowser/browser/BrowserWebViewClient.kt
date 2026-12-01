@@ -19,7 +19,6 @@ class BrowserWebViewClient(
     private val isAdblockEnabled: () -> Boolean,
     private val isScriptletsEnabled: () -> Boolean,
     private val isWebpageBoostEnabled: () -> Boolean,
-    private val isAutoFullscreenVideoEnabled: () -> Boolean,
     private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit
@@ -94,11 +93,7 @@ class BrowserWebViewClient(
         currentPageUrl = safeUrl
         injectViewMode(view)
         injectScriptlets(view, currentPageHost)
-        view?.evaluateJavascript(
-            WebViewScripts.buildAutoFullscreenConfigScript(isAutoFullscreenVideoEnabled()),
-            null
-        )
-        view?.evaluateJavascript(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT, null)
+        view?.evaluateJavascript(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT, null)
         onUrlUpdatedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -134,11 +129,7 @@ class BrowserWebViewClient(
                 WebViewScripts.buildSetAdblockEnabledScript(isAdblockEnabled()),
                 null
             )
-            view.evaluateJavascript(
-                WebViewScripts.buildAutoFullscreenConfigScript(isAutoFullscreenVideoEnabled()),
-                null
-            )
-            view.evaluateJavascript(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT, null)
+            view.evaluateJavascript(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT, null)
             view.evaluateJavascript(WebViewScripts.AD_SKIP_HELPER_SCRIPT, null)
         }
 

@@ -9,11 +9,14 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
+import androidx.core.view.ViewConfigurationCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -76,12 +79,32 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     private var lastFrameMs = 0L
     private var topEdgePushAccumMs = 0L
     private var isMoving = false
+    private var innerCanScrollUp = false
+    private var lastInnerScrollCheckMs = 0L
+    private var pendingClickUpRunnable: Runnable? = null
 
     private val density = resources.displayMetrics.density
-    private val cursorRadiusPx = 10f * density
+    private val cursorRadiusPx = 6.5f * density
     private val edgeMarginPx = 36f * density
-    private val baseSpeedPxPerSec = 420f * density
-    private val maxSpeedPxPerSec = 1380f * density
+    private val baseSpeedPxPerSec = 240f * density
+    private val maxSpeedPxPerSec = 780f * density
+    private val tapNudgePx = 8f * density
+    private val holdGlideDelayMs = 110L
+
+    private val vScrollFactorPx: Float =
+        ViewConfigurationCompat.getScaledVerticalScrollFactor(ViewConfiguration.get(context), context)
+            .let { if (it > 0f) it else 64f * density }
+    private val hScrollFactorPx: Float =
+        ViewConfigurationCompat.getScaledHorizontalScrollFactor(ViewConfiguration.get(context), context)
+            .let { if (it > 0f) it else 64f * density }
+
+    private val scrollPointerProps = arrayOf(
+        MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_MOUSE
+        }
+    )
+    private val scrollPointerCoords = arrayOf(MotionEvent.PointerCoords())
 
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(145, 0, 0, 0)
@@ -94,7 +117,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(255, 56, 189, 248)
         style = Paint.Style.STROKE
-        strokeWidth = 2.4f * density
+        strokeWidth = 1.8f * density
     }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(255, 14, 165, 233)
@@ -108,11 +131,17 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
                 return
             }
             val now = SystemClock.uptimeMillis()
+            val elapsedSinceHold = (now - moveHoldStartMs).coerceAtLeast(0L)
+            if (elapsedSinceHold < holdGlideDelayMs) {
+                lastFrameMs = now
+                postOnAnimation(this)
+                return
+            }
             val dtSec = ((now - lastFrameMs).coerceIn(1L, 48L)) / 1000f
             lastFrameMs = now
 
-            val heldSec = ((now - moveHoldStartMs).coerceAtLeast(0L)) / 1000f
-            val accelFraction = min(1f, heldSec / 0.55f)
+            val heldSec = (elapsedSinceHold - holdGlideDelayMs) / 1000f
+            val accelFraction = min(1f, heldSec / 0.65f)
             val speed = baseSpeedPxPerSec + (maxSpeedPxPerSec - baseSpeedPxPerSec) * accelFraction * accelFraction
             val step = speed * dtSec
 
@@ -222,8 +251,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
                         if (event.repeatCount == 0) {
                             moveHoldStartMs = SystemClock.uptimeMillis()
                             topEdgePushAccumMs = 0L
-                            val nudge = 18f * density
-                            moveCursorAndScroll(dpadX * nudge, dpadY * nudge, dtMs = 16L)
+                            moveCursorAndScroll(dpadX * tapNudgePx, dpadY * tapNudgePx, dtMs = 16L)
                             invalidate()
                         }
                         if (!isMoving) {
@@ -265,6 +293,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         dpadX = 0
         dpadY = 0
         topEdgePushAccumMs = 0L
+        innerCanScrollUp = false
         removeCallbacks(tickRunnable)
     }
 
@@ -272,45 +301,100 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         val w = width.toFloat().coerceAtLeast(1f)
         val h = height.toFloat().coerceAtLeast(1f)
 
+        val prevX = cursorX
+        val prevY = cursorY
         val nextX = cursorX + dx
         val nextY = cursorY + dy
 
         val isFullscreen = isInFullscreenMode
 
-        // Edge horizontal scroll
+        // Edge horizontal scroll via native mouse wheel ACTION_SCROLL
         if (!isFullscreen) {
-            if (nextX < edgeMarginPx && dx < 0f) {
-                webView.scrollBy(dx.toInt(), 0)
-            } else if (nextX > w - edgeMarginPx && dx > 0f) {
-                webView.scrollBy(dx.toInt(), 0)
+            if ((nextX < edgeMarginPx && dx < 0f) || (nextX > w - edgeMarginPx && dx > 0f)) {
+                dispatchMouseWheelScroll(dx, 0f)
             }
         }
 
-        // Edge vertical scroll + top-edge overlay summon when already at top of page
+        // Edge vertical scroll via native mouse wheel ACTION_SCROLL + top-edge overlay summon
+        val scrollDy = dy * 0.85f
         if (!isFullscreen && nextY < edgeMarginPx && dy < 0f) {
-            if (webView.canScrollVertically(-1)) {
-                webView.scrollBy(0, dy.toInt())
+            dispatchMouseWheelScroll(0f, scrollDy)
+            val rootCanScrollUp = webView.scrollY > 0 || webView.canScrollVertically(-1)
+            if (rootCanScrollUp) {
+                innerCanScrollUp = false
                 topEdgePushAccumMs = 0L
-            } else if (cursorY <= 8f * density) {
-                topEdgePushAccumMs += dtMs
-                if (topEdgePushAccumMs >= 160L) {
-                    stopMovement()
-                    onTopEdgeSummon?.invoke()
-                    return
+            } else {
+                val nowMs = SystemClock.uptimeMillis()
+                if (nowMs - lastInnerScrollCheckMs >= 120L) {
+                    lastInnerScrollCheckMs = nowMs
+                    webView.evaluateJavascript(
+                        WebViewScripts.buildCanScrollUpAtPointScript(cursorX / w, cursorY / h)
+                    ) { res ->
+                        innerCanScrollUp = (res == "\"1\"" || res == "1")
+                    }
+                }
+                if (!innerCanScrollUp && cursorY <= 6f * density) {
+                    topEdgePushAccumMs += dtMs
+                    if (topEdgePushAccumMs >= 240L) {
+                        stopMovement()
+                        onTopEdgeSummon?.invoke()
+                        return
+                    }
+                } else {
+                    topEdgePushAccumMs = 0L
                 }
             }
         } else if (!isFullscreen && nextY > h - edgeMarginPx && dy > 0f) {
-            if (webView.canScrollVertically(1)) {
-                webView.scrollBy(0, dy.toInt())
-            }
+            dispatchMouseWheelScroll(0f, scrollDy)
             topEdgePushAccumMs = 0L
         } else {
             topEdgePushAccumMs = 0L
         }
 
-        cursorX = nextX.coerceIn(0f, w - 1f)
-        cursorY = nextY.coerceIn(0f, h - 1f)
-        dispatchHover(cursorX, cursorY)
+        val clampedX = nextX.coerceIn(0f, w - 1f)
+        val clampedY = nextY.coerceIn(0f, h - 1f)
+        cursorX = clampedX
+        cursorY = clampedY
+        if (abs(clampedX - prevX) > 0.25f || abs(clampedY - prevY) > 0.25f) {
+            dispatchHover(clampedX, clampedY)
+        }
+    }
+
+    private fun dispatchMouseWheelScroll(dxPx: Float, dyPx: Float) {
+        if (dxPx == 0f && dyPx == 0f) return
+        val now = SystemClock.uptimeMillis()
+        val coords = scrollPointerCoords[0]
+        coords.clear()
+        coords.x = cursorX
+        coords.y = cursorY
+        coords.setAxisValue(MotionEvent.AXIS_VSCROLL, -dyPx / vScrollFactorPx)
+        coords.setAxisValue(MotionEvent.AXIS_HSCROLL, dxPx / hScrollFactorPx)
+
+        val ev = MotionEvent.obtain(
+            now,
+            now,
+            MotionEvent.ACTION_SCROLL,
+            1,
+            scrollPointerProps,
+            scrollPointerCoords,
+            0,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            InputDevice.SOURCE_MOUSE,
+            0
+        )
+        var handled = false
+        try {
+            handled = webView.dispatchGenericMotionEvent(ev)
+        } finally {
+            ev.recycle()
+        }
+        if (!handled) {
+            webView.scrollBy(dxPx.toInt(), dyPx.toInt())
+        }
     }
 
     private fun dispatchHover(x: Float, y: Float) {
@@ -323,6 +407,12 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     }
 
     private fun performCursorClick() {
+        pendingClickUpRunnable?.let { pending ->
+            removeCallbacks(pending)
+            pending.run()
+            pendingClickUpRunnable = null
+        }
+
         val x = cursorX
         val y = cursorY
         val target = activeTouchTarget
@@ -337,42 +427,51 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         target.dispatchTouchEvent(down)
         down.recycle()
 
-        postDelayed({
-            val upTime = SystemClock.uptimeMillis()
-            val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0).apply {
-                source = InputDevice.SOURCE_TOUCHSCREEN
-            }
-            target.dispatchTouchEvent(up)
-            up.recycle()
+        val upRunnable = object : Runnable {
+            override fun run() {
+                if (pendingClickUpRunnable === this) {
+                    pendingClickUpRunnable = null
+                }
+                val upTime = SystemClock.uptimeMillis()
+                val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0).apply {
+                    source = InputDevice.SOURCE_TOUCHSCREEN
+                }
+                target.dispatchTouchEvent(up)
+                up.recycle()
 
-            if (!skipImeCheck) {
-                // Verify if an editable HTML input received focus; open TV IME only if not already visible
-                postDelayed({
-                    webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
-                        if ((result == "\"true\"" || result == "true") && !isImeVisible) {
-                            if (!webView.hasFocus()) {
-                                webView.requestFocus()
+                if (!skipImeCheck) {
+                    // Verify if an editable HTML input received focus; open TV IME only if not already visible
+                    postDelayed({
+                        webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
+                            if ((result == "\"true\"" || result == "true") && !isImeVisible) {
+                                if (!webView.hasFocus()) {
+                                    webView.requestFocus()
+                                }
+                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                imm?.showSoftInput(webView, 0)
                             }
-                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                            imm?.showSoftInput(webView, 0)
                         }
-                    }
-                }, 140L)
+                    }, 140L)
+                }
             }
-        }, 40L)
+        }
+        pendingClickUpRunnable = upRunnable
+        postDelayed(upRunnable, 25L)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         if (!cursorEnabled || !cursorInitialized || isImeVisible || cursorAutoHidden) return
 
-        canvas.drawCircle(cursorX + 1.5f * density, cursorY + 2f * density, cursorRadiusPx + 1.5f * density, shadowPaint)
+        canvas.drawCircle(cursorX + 1f * density, cursorY + 1.5f * density, cursorRadiusPx + 1f * density, shadowPaint)
         canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, fillPaint)
         canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, ringPaint)
-        canvas.drawCircle(cursorX, cursorY, 2.2f * density, dotPaint)
+        canvas.drawCircle(cursorX, cursorY, 1.6f * density, dotPaint)
     }
 
     override fun onDetachedFromWindow() {
+        pendingClickUpRunnable?.let { removeCallbacks(it) }
+        pendingClickUpRunnable = null
         stopMovement()
         cancelAutoHideCursor()
         super.onDetachedFromWindow()

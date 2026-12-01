@@ -206,12 +206,10 @@ fun BrowserApp(
     var latestAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
     var latestScriptletsEnabled by remember { mutableStateOf(settings.scriptletsEnabled) }
     var latestWebpageBoost by remember { mutableStateOf(settings.webpageBoostEnabled) }
-    var latestAutoFullscreenVideo by remember { mutableStateOf(settings.autoFullscreenVideoEnabled) }
     var latestViewMode by remember { mutableStateOf(settings.viewMode) }
     latestAdblockEnabled = settings.adblockEnabled
     latestScriptletsEnabled = settings.scriptletsEnabled
     latestWebpageBoost = settings.webpageBoostEnabled
-    latestAutoFullscreenVideo = settings.autoFullscreenVideoEnabled
     latestViewMode = settings.viewMode
 
     var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
@@ -312,18 +310,6 @@ fun BrowserApp(
         }
     }
 
-    LaunchedEffect(settings.autoFullscreenVideoEnabled) {
-        controller.cursorLayout?.webView?.let { wv ->
-            wv.evaluateJavascript(
-                WebViewScripts.buildAutoFullscreenConfigScript(settings.autoFullscreenVideoEnabled),
-                null
-            )
-            if (settings.autoFullscreenVideoEnabled && !controller.isHomeScreen) {
-                wv.evaluateJavascript(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT, null)
-            }
-        }
-    }
-
     LaunchedEffect(settings.viewMode) {
         val wv = controller.cursorLayout?.webView
         if (wv != null) {
@@ -396,12 +382,17 @@ fun BrowserApp(
                         }
                     }
 
-                    val videoHostBridge = WebVideoHostBridge { expanded ->
-                        controller.isTheaterFullscreen = expanded
-                        if (!expanded) {
-                            controller.showFullscreenHud = false
+                    val videoHostBridge = WebVideoHostBridge(
+                        onTheaterFullscreenChangedCallback = { expanded ->
+                            controller.isTheaterFullscreen = expanded
+                            if (!expanded) {
+                                controller.showFullscreenHud = false
+                            }
+                        },
+                        onExitVideoFullscreenCallback = {
+                            controller.exitVideoFullscreen()
                         }
-                    }
+                    )
 
                     val webClient = BrowserWebViewClient(
                         adblockEngine = adblockEngine,
@@ -409,7 +400,6 @@ fun BrowserApp(
                         isAdblockEnabled = { latestAdblockEnabled },
                         isScriptletsEnabled = { latestScriptletsEnabled },
                         isWebpageBoostEnabled = { latestWebpageBoost },
-                        isAutoFullscreenVideoEnabled = { latestAutoFullscreenVideo },
                         onPageStartedCallback = { url, back, fwd ->
                             currentUrl = url
                             canGoBack = back
@@ -610,7 +600,6 @@ fun BrowserApp(
                     updateStatusMessage = updateStatusMessage,
                     onSelectSpeedMode = { settingsRepo.setSpeedMode(it) },
                     onToggleWebpageBoost = { settingsRepo.setWebpageBoostEnabled(it) },
-                    onToggleAutoFullscreenVideo = { settingsRepo.setAutoFullscreenVideoEnabled(it) },
                     onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {

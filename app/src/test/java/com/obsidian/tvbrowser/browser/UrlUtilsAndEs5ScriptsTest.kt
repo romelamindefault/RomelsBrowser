@@ -60,19 +60,19 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildCosmeticCssScript(".ad-banner,.promo{display:none!important;}"),
             WebViewScripts.buildCosmeticCssScript(""),
             WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT,
-            WebViewScripts.buildAutoFullscreenConfigScript(true),
-            WebViewScripts.buildAutoFullscreenConfigScript(false),
             WebViewScripts.buildSetAdblockEnabledScript(true),
             WebViewScripts.buildSetAdblockEnabledScript(false),
             WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT,
+            WebViewScripts.buildCanScrollUpAtPointScript(0.5f, 0.2f),
             WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
-            WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT,
+            WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT,
             WebViewScripts.AD_SKIP_HELPER_SCRIPT,
             WebViewScripts.SKIP_AD_NOW_SCRIPT,
             WebViewScripts.buildWebFullscreenControlScript("cycleSpeed"),
             WebViewScripts.buildViewModeScript(BrowserViewMode.DESKTOP),
             WebViewScripts.buildViewModeScript(BrowserViewMode.MOBILE),
-            WebViewScripts.buildViewModeScript(BrowserViewMode.TV)
+            WebViewScripts.buildViewModeScript(BrowserViewMode.TV),
+            ScriptletEngine.buildDocumentStartScript(true, true, BrowserViewMode.DESKTOP)
         )
 
         for (js in scripts) {
@@ -85,9 +85,11 @@ class UrlUtilsAndEs5ScriptsTest {
             assertTrue("Expected IIFE wrapper in: $js", js.contains("(function(){"))
         }
 
-        assertTrue(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT.contains("isPreviewOrAdVideo"))
-        assertTrue(WebViewScripts.HTML5_VIDEO_ENHANCER_SCRIPT.contains("findPlayerContainer"))
-        assertTrue(WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT.contains("__romelsUserExitedFs=true"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("isPreviewOrAdVideo"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("isPlayerControl"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("toggleVideoFullscreen"))
+        assertFalse(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsAutoFs"))
+        assertTrue(ScriptletEngine.buildDocumentStartScript(false, false, BrowserViewMode.DESKTOP).contains("__romelsVideoTouchInstalled"))
     }
 
     @Test

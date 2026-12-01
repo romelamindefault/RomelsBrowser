@@ -68,7 +68,6 @@ fun SettingsDialog(
     updateStatusMessage: String?,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
-    onToggleAutoFullscreenVideo: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -205,7 +204,6 @@ fun SettingsDialog(
                     tabBarFocus = tab0Focus,
                     onSelectSpeedMode = onSelectSpeedMode,
                     onToggleWebpageBoost = onToggleWebpageBoost,
-                    onToggleAutoFullscreenVideo = onToggleAutoFullscreenVideo,
                     onSelectViewMode = onSelectViewMode,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onClearBrowsingData = onClearBrowsingData
@@ -283,7 +281,6 @@ private fun GeneralAndSpeedTab(
     tabBarFocus: FocusRequester,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
-    onToggleAutoFullscreenVideo: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit
@@ -348,14 +345,6 @@ private fun GeneralAndSpeedTab(
             checked = settings.webpageBoostEnabled,
             focusScale = focusScale,
             onClick = { onToggleWebpageBoost(!settings.webpageBoostEnabled) }
-        )
-
-        ToggleRow(
-            title = "Auto-Play & Fullscreen Videos",
-            subtitle = "Automatically plays and expands the webpage's embedded video player to fullscreen",
-            checked = settings.autoFullscreenVideoEnabled,
-            focusScale = focusScale,
-            onClick = { onToggleAutoFullscreenVideo(!settings.autoFullscreenVideoEnabled) }
         )
 
         Column {
@@ -754,7 +743,8 @@ private fun AdblockerTab(
 private fun RemoteControlsTab() {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
-        ControlHintRow("OK / Center", "Click at cursor position; opens TV keyboard on text fields")
+        ControlHintRow("OK / Center", "Click at cursor; single tap video to Play/Pause")
+        ControlHintRow("Double-Tap OK on Video", "Toggle fullscreen video ON / OFF")
         ControlHintRow("Menu or Long-Press Back", "Toggle Floating Overlay Bar while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Floating Overlay Bar when scrolled to top")
         ControlHintRow("Back", "Exit video -> Close modal/overlay -> Web Back -> Home -> Exit")
