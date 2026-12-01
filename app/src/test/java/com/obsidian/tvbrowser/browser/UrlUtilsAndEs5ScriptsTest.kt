@@ -64,6 +64,7 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildSetAdblockEnabledScript(false),
             WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT,
             WebViewScripts.buildCanScrollUpAtPointScript(0.5f, 0.2f),
+            WebViewScripts.buildRevealVideoControlsScript(0.5f, 0.5f),
             WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
             WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT,
             WebViewScripts.AD_SKIP_HELPER_SCRIPT,
@@ -88,6 +89,8 @@ class UrlUtilsAndEs5ScriptsTest {
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("isPreviewOrAdVideo"))
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("isPlayerControl"))
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("toggleVideoFullscreen"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("revealPlayerControls"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsNotifyVideoActivity"))
         assertFalse(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsAutoFs"))
         assertTrue(ScriptletEngine.buildDocumentStartScript(false, false, BrowserViewMode.DESKTOP).contains("__romelsVideoTouchInstalled"))
     }

@@ -105,6 +105,14 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         }
     )
     private val scrollPointerCoords = arrayOf(MotionEvent.PointerCoords())
+    private val hoverPointerProps = arrayOf(
+        MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_MOUSE
+        }
+    )
+    private val hoverPointerCoords = arrayOf(MotionEvent.PointerCoords())
+    private var lastFsRevealMs = 0L
 
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(145, 0, 0, 0)
@@ -197,6 +205,9 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         cursorAutoHidden = false
         if (wasHidden) invalidate()
         if (isInFullscreenMode) {
+            if (wasHidden) {
+                notifyFullscreenCursorActivity(cursorX, cursorY, force = true)
+            }
             scheduleAutoHideCursor()
         } else {
             cancelAutoHideCursor()
@@ -399,11 +410,47 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
 
     private fun dispatchHover(x: Float, y: Float) {
         val now = SystemClock.uptimeMillis()
-        val hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_HOVER_MOVE, x, y, 0).apply {
-            source = InputDevice.SOURCE_MOUSE
+        val coords = hoverPointerCoords[0]
+        coords.clear()
+        coords.x = x
+        coords.y = y
+        val hover = MotionEvent.obtain(
+            now,
+            now,
+            MotionEvent.ACTION_HOVER_MOVE,
+            1,
+            hoverPointerProps,
+            hoverPointerCoords,
+            0,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            InputDevice.SOURCE_MOUSE,
+            0
+        )
+        try {
+            activeTouchTarget.dispatchGenericMotionEvent(hover)
+        } finally {
+            hover.recycle()
         }
-        activeTouchTarget.dispatchGenericMotionEvent(hover)
-        hover.recycle()
+        if (isInFullscreenMode) {
+            notifyFullscreenCursorActivity(x, y)
+        }
+    }
+
+    private fun notifyFullscreenCursorActivity(x: Float, y: Float, force: Boolean = false) {
+        if (!isInFullscreenMode) return
+        val now = SystemClock.uptimeMillis()
+        if (!force && now - lastFsRevealMs < 100L) return
+        lastFsRevealMs = now
+        val w = width.toFloat().coerceAtLeast(1f)
+        val h = height.toFloat().coerceAtLeast(1f)
+        webView.evaluateJavascript(
+            WebViewScripts.buildRevealVideoControlsScript(x / w, y / h),
+            null
+        )
     }
 
     private fun performCursorClick() {
