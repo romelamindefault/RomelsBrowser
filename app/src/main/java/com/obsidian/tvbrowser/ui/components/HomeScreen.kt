@@ -3,8 +3,8 @@ package com.obsidian.tvbrowser.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,29 +14,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,6 +41,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.obsidian.tvbrowser.adblock.AdblockStats
 import com.obsidian.tvbrowser.model.Favorite
+import com.obsidian.tvbrowser.model.HomeFavoritesLayout
 import com.obsidian.tvbrowser.model.SearchEngine
 import com.obsidian.tvbrowser.ui.theme.LocalSpeedMode
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
@@ -59,114 +52,90 @@ import com.obsidian.tvbrowser.ui.theme.speedFocusScale
 
 @Composable
 fun HomeScreen(
+    isActive: Boolean,
+    focusRecoveryTick: Int,
     favorites: List<Favorite>,
     searchEngine: SearchEngine,
     adblockEnabled: Boolean,
     adblockStats: AdblockStats,
     onNavigate: (String) -> Unit,
+    onOpenFavoritesMenu: () -> Unit,
     onOpenSettings: (initialTab: Int) -> Unit,
     onLongPressFavorite: (Favorite) -> Unit,
+    onRegisterTextExit: (((() -> Unit)?) -> Unit),
     modifier: Modifier = Modifier
 ) {
     val speedMode = LocalSpeedMode.current
     val focusScale = speedFocusScale(speedMode)
     val searchBarFocusRequester = remember { FocusRequester() }
-    val textFieldFocusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
     var query by remember { mutableStateOf("") }
-    var isEditingQuery by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        runCatching { searchBarFocusRequester.requestFocus() }
+    LaunchedEffect(isActive, focusRecoveryTick) {
+        if (isActive) {
+            withFrameNanos { }
+            runCatching { searchBarFocusRequester.requestFocus() }
+        }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianColors.Bg)
-            .padding(horizontal = 48.dp, vertical = 28.dp)
+            .focusProperties { canFocus = isActive }
+            .padding(horizontal = 48.dp, vertical = 26.dp)
     ) {
-        // Subtle corner triggers: Adblock status + Settings
-        Row(
-            modifier = Modifier.align(Alignment.TopEnd),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .align(Alignment.TopCenter),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                onClick = { onOpenSettings(1) },
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                colors = obsidianSurfaceColors(
-                    containerColor = ObsidianColors.Surface,
-                    focusedContainerColor = ObsidianColors.SurfaceFocused
-                ),
-                border = obsidianSurfaceBorder(radiusDp = 50)
+            // Top bar: Shield Status | Favorites | Settings
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = ObsidianIcons.Shield,
-                        contentDescription = "Adblock Status",
-                        tint = if (adblockEnabled) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (adblockEnabled) {
+                    TopPillButton(
+                        icon = ObsidianIcons.Shield,
+                        iconTint = if (adblockEnabled) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
+                        label = if (adblockEnabled) {
                             "Shield ON · ${formatRuleCount(adblockStats.totalRuleCount)}"
                         } else {
                             "Shield OFF"
                         },
-                        color = if (adblockEnabled) ObsidianColors.TextPrimary else ObsidianColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        labelColor = if (adblockEnabled) ObsidianColors.TextPrimary else ObsidianColors.TextSecondary,
+                        focusScale = focusScale,
+                        onClick = { onOpenSettings(1) }
+                    )
+
+                    TopPillButton(
+                        icon = ObsidianIcons.StarOutline,
+                        iconTint = ObsidianColors.Accent,
+                        label = "Favorites",
+                        labelColor = ObsidianColors.TextPrimary,
+                        focusScale = focusScale,
+                        onClick = onOpenFavoritesMenu
+                    )
+
+                    TopPillButton(
+                        icon = ObsidianIcons.Settings,
+                        iconTint = ObsidianColors.TextSecondary,
+                        label = "Settings",
+                        labelColor = ObsidianColors.TextSecondary,
+                        focusScale = focusScale,
+                        onClick = { onOpenSettings(0) }
                     )
                 }
             }
 
-            Surface(
-                onClick = { onOpenSettings(0) },
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                colors = obsidianSurfaceColors(
-                    containerColor = ObsidianColors.Surface,
-                    focusedContainerColor = ObsidianColors.SurfaceFocused
-                ),
-                border = obsidianSurfaceBorder(radiusDp = 50)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = ObsidianIcons.Settings,
-                        contentDescription = "Settings",
-                        tint = ObsidianColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Settings",
-                        color = ObsidianColors.TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
+            Spacer(modifier = Modifier.height(26.dp))
 
-        // Centered wordmark, sleek pill address/search bar, and Favorites grid
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .widthIn(max = 860.dp)
-                .fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(modifier = Modifier.height(18.dp))
-
+            // Wordmark
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -186,37 +155,30 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // Sleek pill-shaped Address / Search bar
-            Surface(
-                onClick = {
-                    isEditingQuery = true
-                    runCatching { textFieldFocusRequester.requestFocus() }
-                    keyboard?.show()
+            // Crash-free pill Address / Search bar
+            TvTextInputField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Enter URL or search with ${searchEngine.label}...",
+                focusScale = focusScale,
+                surfaceFocusRequester = searchBarFocusRequester,
+                singleLine = true,
+                height = 54.dp,
+                cornerRadiusDp = 50,
+                fontSize = 15.sp,
+                containerColor = ObsidianColors.Surface,
+                focusedContainerColor = ObsidianColors.SurfaceElevated,
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Go,
+                onRegisterTextExit = onRegisterTextExit,
+                onSubmit = { submitted ->
+                    if (submitted.isNotBlank()) {
+                        onNavigate(submitted)
+                    }
                 },
-                modifier = Modifier
-                    .fillMaxWidth(0.74f)
-                    .height(54.dp)
-                    .focusRequester(searchBarFocusRequester),
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                colors = obsidianSurfaceColors(
-                    containerColor = ObsidianColors.Surface,
-                    focusedContainerColor = ObsidianColors.SurfaceElevated
-                ),
-                border = obsidianSurfaceBorder(
-                    focusedColor = ObsidianColors.Accent,
-                    defaultColor = ObsidianColors.BorderSubtle,
-                    radiusDp = 50
-                )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                leadingContent = {
                     Icon(
                         imageVector = ObsidianIcons.Search,
                         contentDescription = null,
@@ -224,54 +186,8 @@ fun HomeScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Enter URL or search with ${searchEngine.label}...",
-                                color = ObsidianColors.TextMuted,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = ObsidianColors.TextPrimary,
-                                fontSize = 15.sp
-                            ),
-                            cursorBrush = SolidColor(ObsidianColors.Accent),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Go
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onGo = {
-                                    if (query.isNotBlank()) {
-                                        keyboard?.hide()
-                                        onNavigate(query)
-                                    }
-                                },
-                                onSearch = {
-                                    if (query.isNotBlank()) {
-                                        keyboard?.hide()
-                                        onNavigate(query)
-                                    }
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(textFieldFocusRequester)
-                                .onFocusChanged { state ->
-                                    isEditingQuery = state.isFocused
-                                }
-                        )
-                    }
+                },
+                trailingContent = {
                     Spacer(modifier = Modifier.width(10.dp))
                     Box(
                         modifier = Modifier
@@ -286,12 +202,21 @@ fun HomeScreen(
                             fontWeight = FontWeight.Medium
                         )
                     }
-                }
-            }
+                },
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth(0.76f)
+            )
 
-            Spacer(modifier = Modifier.height(34.dp))
+            Spacer(modifier = Modifier.height(30.dp))
 
-            if (favorites.isNotEmpty()) {
+            // Responsive, non-scrolling Favorites section
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 920.dp)
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -305,7 +230,7 @@ fun HomeScreen(
                         letterSpacing = 1.8.sp
                     )
                     Text(
-                        text = "Hold OK to edit",
+                        text = "Hold OK to edit · Select Favorites above to add/manage",
                         color = ObsidianColors.TextMuted,
                         fontSize = 11.sp
                     )
@@ -313,34 +238,143 @@ fun HomeScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 164.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(228.dp)
-                ) {
-                    items(favorites, key = { it.id }) { fav ->
-                        FavoriteCard(
-                            favorite = fav,
-                            focusScale = focusScale,
-                            onClick = { onNavigate(fav.url) },
-                            onLongClick = { onLongPressFavorite(fav) }
-                        )
+                if (favorites.isEmpty()) {
+                    Surface(
+                        onClick = onOpenFavoritesMenu,
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                        colors = obsidianSurfaceColors(
+                            containerColor = ObsidianColors.Surface,
+                            focusedContainerColor = ObsidianColors.SurfaceFocused
+                        ),
+                        border = obsidianSurfaceBorder(radiusDp = 14)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = ObsidianIcons.Plus,
+                                contentDescription = "Add Favorite",
+                                tint = ObsidianColors.Accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Add your first favorite shortcut",
+                                color = ObsidianColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                } else {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        val slice = remember(favorites, maxWidth, maxHeight) {
+                            HomeFavoritesLayout.computeSlice(
+                                favorites = favorites,
+                                availableWidthDp = maxWidth.value,
+                                availableHeightDp = maxHeight.value
+                            )
+                        }
+
+                        val slots = buildList<Favorite?> {
+                            addAll(slice.visibleFavorites)
+                            if (slice.hasOverflow) add(null) // null represents the Overflow Arrow card
+                        }
+                        val chunkedRows = slots.chunked(slice.columns)
+
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            chunkedRows.forEach { rowSlots ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    for (colIdx in 0 until slice.columns) {
+                                        if (colIdx < rowSlots.size) {
+                                            val item = rowSlots[colIdx]
+                                            if (item != null) {
+                                                FavoriteCard(
+                                                    favorite = item,
+                                                    focusScale = focusScale,
+                                                    onClick = { onNavigate(item.url) },
+                                                    onLongClick = { onLongPressFavorite(item) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            } else {
+                                                OverflowFavoritesCard(
+                                                    overflowCount = slice.overflowCount,
+                                                    focusScale = focusScale,
+                                                    onClick = onOpenFavoritesMenu,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // Minimal bottom remote hint
-        Text(
-            text = "Menu or hold Back for controls while browsing",
-            color = ObsidianColors.TextMuted,
-            fontSize = 11.sp,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Menu or hold Back for controls while browsing",
+                color = ObsidianColors.TextMuted,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopPillButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: androidx.compose.ui.graphics.Color,
+    label: String,
+    labelColor: androidx.compose.ui.graphics.Color,
+    focusScale: Float,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+        colors = obsidianSurfaceColors(
+            containerColor = ObsidianColors.Surface,
+            focusedContainerColor = ObsidianColors.SurfaceFocused
+        ),
+        border = obsidianSurfaceBorder(radiusDp = 50)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                color = labelColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 
@@ -349,12 +383,14 @@ fun FavoriteCard(
     favorite: Favorite,
     focusScale: Float,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val badgeColor = ObsidianColors.FavoriteBadges[favorite.accentIndex]
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
+        modifier = modifier.height(66.dp),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
@@ -369,14 +405,14 @@ fun FavoriteCard(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .background(badgeColor),
                 contentAlignment = Alignment.Center
@@ -404,6 +440,70 @@ fun FavoriteCard(
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverflowFavoritesCard(
+    overflowCount: Int,
+    focusScale: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(66.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+        colors = obsidianSurfaceColors(
+            containerColor = ObsidianColors.SurfaceElevated,
+            focusedContainerColor = ObsidianColors.SurfaceFocused
+        ),
+        border = obsidianSurfaceBorder(
+            focusedColor = ObsidianColors.Accent,
+            defaultColor = ObsidianColors.BorderSubtle,
+            radiusDp = 14
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(ObsidianColors.Accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = ObsidianIcons.ArrowRight,
+                    contentDescription = "All Favorites",
+                    tint = ObsidianColors.Accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "All Favorites",
+                    color = ObsidianColors.Accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "+$overflowCount more",
+                    color = ObsidianColors.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1
                 )
             }
         }

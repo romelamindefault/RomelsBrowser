@@ -29,6 +29,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.obsidian.tvbrowser.adblock.AdblockEngine
@@ -41,7 +47,7 @@ import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
 import com.obsidian.tvbrowser.model.Favorite
-import com.obsidian.tvbrowser.ui.components.EditFavoriteDialog
+import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
 import com.obsidian.tvbrowser.ui.components.HomeScreen
@@ -64,12 +70,16 @@ class BrowserController {
     var showSettings by mutableStateOf(false)
     var settingsInitialTab by mutableIntStateOf(0)
     var showFavoritesModal by mutableStateOf(false)
+    var showAddFavorite by mutableStateOf(false)
     var showQrModal by mutableStateOf(false)
     var editingFavorite by mutableStateOf<Favorite?>(null)
     var isVideoFullscreen by mutableStateOf(false)
 
+    var activeTextExitCallback: (() -> Unit)? = null
+    var focusRecoveryTick by mutableIntStateOf(0)
+
     val hasAnyModalOpen: Boolean
-        get() = showQrModal || editingFavorite != null || showSettings || showFavoritesModal
+        get() = showQrModal || showAddFavorite || editingFavorite != null || showSettings || showFavoritesModal
 
     fun closeTopModal(): Boolean {
         return when {
@@ -77,7 +87,8 @@ class BrowserController {
                 showQrModal = false
                 true
             }
-            editingFavorite != null -> {
+            showAddFavorite || editingFavorite != null -> {
+                showAddFavorite = false
                 editingFavorite = null
                 true
             }
@@ -129,11 +140,15 @@ fun BrowserApp(
     latestAdblockEnabled = settings.adblockEnabled
     latestWebpageBoost = settings.webpageBoostEnabled
 
+    var rootHasFocus by remember { mutableStateOf(false) }
+
     fun navigateTo(rawInput: String) {
         val target = UrlUtils.resolveInputToUrl(rawInput, settings.searchEngine)
         controller.isHomeScreen = false
         controller.showOverlay = false
         controller.showFavoritesModal = false
+        controller.showAddFavorite = false
+        controller.editingFavorite = null
         controller.showSettings = false
         controller.cursorLayout?.webView?.loadUrl(target)
     }
@@ -145,14 +160,26 @@ fun BrowserApp(
         }
     }
 
-    // Toggle cursor visibility whenever UI state changes
-    val shouldShowCursor = !controller.isHomeScreen &&
+    val allowWebViewFocus = !controller.isHomeScreen &&
         !controller.showOverlay &&
         !controller.hasAnyModalOpen &&
         !controller.isVideoFullscreen
 
-    LaunchedEffect(shouldShowCursor) {
-        controller.cursorLayout?.setCursorEnabled(shouldShowCursor)
+    LaunchedEffect(allowWebViewFocus, controller.isHomeScreen) {
+        controller.cursorLayout?.setCursorEnabled(allowWebViewFocus)
+        controller.cursorLayout?.let { cl ->
+            cl.visibility = if (controller.isHomeScreen) View.INVISIBLE else View.VISIBLE
+            cl.descendantFocusability = if (allowWebViewFocus) {
+                ViewGroup.FOCUS_AFTER_DESCENDANTS
+            } else {
+                ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
+            cl.webView.isFocusable = allowWebViewFocus
+            cl.webView.isFocusableInTouchMode = allowWebViewFocus
+            if (!allowWebViewFocus && cl.webView.hasFocus()) {
+                cl.webView.clearFocus()
+            }
+        }
     }
 
     // Re-apply webpage boost / cosmetic CSS immediately when toggled in Settings/Overlay
@@ -182,11 +209,36 @@ fun BrowserApp(
         }
     }
 
+    val isHomeActive = controller.isHomeScreen && !controller.hasAnyModalOpen
+    val isOverlayActive = !controller.isHomeScreen && controller.showOverlay && !controller.hasAnyModalOpen
+    val isFavoritesModalActive = controller.showFavoritesModal &&
+        !controller.showAddFavorite &&
+        controller.editingFavorite == null
+    val isSettingsActive = controller.showSettings && !controller.showQrModal
+
     ObsidianTheme(speedMode = settings.speedMode) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(ObsidianColors.Bg)
+                .onFocusChanged { rootHasFocus = it.hasFocus }
+                .onPreviewKeyEvent { ev ->
+                    if (!allowWebViewFocus &&
+                        !rootHasFocus &&
+                        ev.type == KeyEventType.KeyDown &&
+                        (ev.key == Key.DirectionUp ||
+                            ev.key == Key.DirectionDown ||
+                            ev.key == Key.DirectionLeft ||
+                            ev.key == Key.DirectionRight ||
+                            ev.key == Key.DirectionCenter ||
+                            ev.key == Key.Enter)
+                    ) {
+                        controller.focusRecoveryTick++
+                        true
+                    } else {
+                        false
+                    }
+                }
         ) {
             // Fullscreen WebView + Virtual Cursor Container
             AndroidView(
@@ -259,6 +311,21 @@ fun BrowserApp(
                             )
                         )
                     }
+                },
+                update = {
+                    controller.cursorLayout?.let { cl ->
+                        cl.visibility = if (controller.isHomeScreen) View.INVISIBLE else View.VISIBLE
+                        cl.descendantFocusability = if (allowWebViewFocus) {
+                            ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        } else {
+                            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                        }
+                        cl.webView.isFocusable = allowWebViewFocus
+                        cl.webView.isFocusableInTouchMode = allowWebViewFocus
+                        if (!allowWebViewFocus && cl.webView.hasFocus()) {
+                            cl.webView.clearFocus()
+                        }
+                    }
                 }
             )
 
@@ -287,16 +354,20 @@ fun BrowserApp(
                 exit = speedExit(settings.speedMode)
             ) {
                 HomeScreen(
+                    isActive = isHomeActive,
+                    focusRecoveryTick = controller.focusRecoveryTick,
                     favorites = favorites,
                     searchEngine = settings.searchEngine,
                     adblockEnabled = settings.adblockEnabled,
                     adblockStats = adblockStats,
                     onNavigate = ::navigateTo,
+                    onOpenFavoritesMenu = { controller.showFavoritesModal = true },
                     onOpenSettings = { tab ->
                         controller.settingsInitialTab = tab
                         controller.showSettings = true
                     },
-                    onLongPressFavorite = { fav -> controller.editingFavorite = fav }
+                    onLongPressFavorite = { fav -> controller.editingFavorite = fav },
+                    onRegisterTextExit = { cb -> controller.activeTextExitCallback = cb }
                 )
             }
 
@@ -307,6 +378,8 @@ fun BrowserApp(
                 exit = speedExit(settings.speedMode)
             ) {
                 FloatingOverlayBar(
+                    isActive = isOverlayActive,
+                    focusRecoveryTick = controller.focusRecoveryTick,
                     currentUrl = currentUrl,
                     canGoBack = canGoBack,
                     canGoForward = canGoForward,
@@ -347,43 +420,30 @@ fun BrowserApp(
                         controller.settingsInitialTab = 0
                         controller.showSettings = true
                     },
+                    onRegisterTextExit = { cb -> controller.activeTextExitCallback = cb },
                     onDismiss = { controller.showOverlay = false }
                 )
             }
 
-            // Favorites Quick-Picker Modal
-            AnimatedVisibility(
-                visible = controller.showFavoritesModal && controller.editingFavorite == null,
-                enter = speedEnter(settings.speedMode),
-                exit = speedExit(settings.speedMode)
-            ) {
+            // Favorites Menu Modal
+            if (controller.showFavoritesModal) {
                 FavoritesPickerDialog(
+                    isActive = isFavoritesModalActive,
+                    focusRecoveryTick = controller.focusRecoveryTick,
                     favorites = favorites,
+                    onAddNew = { controller.showAddFavorite = true },
                     onSelect = { fav -> navigateTo(fav.url) },
                     onEdit = { fav -> controller.editingFavorite = fav },
+                    onDelete = { fav -> favoritesRepo.delete(fav.id) },
                     onDismiss = { controller.showFavoritesModal = false }
                 )
             }
 
-            // Edit Favorite Modal
-            controller.editingFavorite?.let { fav ->
-                EditFavoriteDialog(
-                    favorite = fav,
-                    onRename = { newTitle -> favoritesRepo.rename(fav.id, newTitle) },
-                    onMoveEarlier = { favoritesRepo.move(fav.id, -1) },
-                    onMoveLater = { favoritesRepo.move(fav.id, 1) },
-                    onDelete = { favoritesRepo.delete(fav.id) },
-                    onDismiss = { controller.editingFavorite = null }
-                )
-            }
-
             // Settings Modal
-            AnimatedVisibility(
-                visible = controller.showSettings && !controller.showQrModal,
-                enter = speedEnter(settings.speedMode),
-                exit = speedExit(settings.speedMode)
-            ) {
+            if (controller.showSettings) {
                 SettingsDialog(
+                    isActive = isSettingsActive,
+                    focusRecoveryTick = controller.focusRecoveryTick,
                     initialTab = controller.settingsInitialTab,
                     settings = settings,
                     adblockStats = adblockStats,
@@ -445,17 +505,39 @@ fun BrowserApp(
                         adblockEngine.reloadFromDiskAsync()
                     },
                     onOpenQrImport = { controller.showQrModal = true },
+                    onRegisterTextExit = { cb -> controller.activeTextExitCallback = cb },
                     onDismiss = { controller.showSettings = false }
                 )
             }
 
-            // Phone QR Import Modal
-            AnimatedVisibility(
-                visible = controller.showQrModal,
-                enter = speedEnter(settings.speedMode),
-                exit = speedExit(settings.speedMode)
-            ) {
+            // Add / Edit Favorite Modal (rendered above FavoritesPickerDialog)
+            if (controller.showAddFavorite || controller.editingFavorite != null) {
+                val targetFav = controller.editingFavorite
+                AddEditFavoriteDialog(
+                    favorite = targetFav,
+                    focusRecoveryTick = controller.focusRecoveryTick,
+                    onSave = { title, url ->
+                        if (targetFav == null) {
+                            favoritesRepo.add(title, url)
+                        } else {
+                            favoritesRepo.update(targetFav.id, title, url)
+                        }
+                    },
+                    onMoveEarlier = targetFav?.let { fav -> { favoritesRepo.move(fav.id, -1) } },
+                    onMoveLater = targetFav?.let { fav -> { favoritesRepo.move(fav.id, 1) } },
+                    onDelete = targetFav?.let { fav -> { favoritesRepo.delete(fav.id) } },
+                    onRegisterTextExit = { cb -> controller.activeTextExitCallback = cb },
+                    onDismiss = {
+                        controller.showAddFavorite = false
+                        controller.editingFavorite = null
+                    }
+                )
+            }
+
+            // Phone QR Import Modal (rendered above SettingsDialog)
+            if (controller.showQrModal) {
                 QrImportDialog(
+                    focusRecoveryTick = controller.focusRecoveryTick,
                     getLists = { adblockRepo.lists.value },
                     getCustomRules = { adblockRepo.customRules.value },
                     getFavorites = { favoritesRepo.favorites.value },

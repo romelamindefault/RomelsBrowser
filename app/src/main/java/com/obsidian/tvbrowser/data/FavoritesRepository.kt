@@ -120,6 +120,23 @@ class FavoritesRepository(context: Context) {
         }
     }
 
+    fun add(title: String, url: String) {
+        addOrUpdate(title, url)
+    }
+
+    fun update(id: String, newTitle: String, newUrl: String) {
+        val normalizedUrl = UrlUtils.normalizeForFavorite(newUrl)
+        if (normalizedUrl.isEmpty()) return
+        val cleanTitle = newTitle.trim().ifEmpty { UrlUtils.displayHost(normalizedUrl) }.take(40)
+        synchronized(lock) {
+            val current = _favorites.value.map {
+                if (it.id == id) it.copy(title = cleanTitle, url = normalizedUrl) else it
+            }
+            saveLocked(current)
+            _favorites.value = current
+        }
+    }
+
     fun rename(id: String, newTitle: String) {
         val clean = newTitle.trim().take(40)
         if (clean.isEmpty()) return

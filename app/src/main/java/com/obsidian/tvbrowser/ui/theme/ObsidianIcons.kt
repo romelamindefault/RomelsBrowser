@@ -288,4 +288,54 @@ object ObsidianIcons {
             }
         }
     }
+
+    val Plus: ImageVector by lazy {
+        strokeIcon("Plus") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round
+            ) {
+                moveTo(12f, 5f)
+                verticalLineTo(19f)
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+            }
+        }
+    }
+
+    val Edit: ImageVector by lazy {
+        strokeIcon("Edit") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(16.5f, 3.5f)
+                lineTo(20.5f, 7.5f)
+                lineTo(8f, 20f)
+                horizontalLineTo(4f)
+                verticalLineTo(16f)
+                close()
+            }
+        }
+    }
+
+    val ArrowRight: ImageVector by lazy {
+        strokeIcon("ArrowRight") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+                moveTo(13f, 6f)
+                lineTo(19f, 12f)
+                lineTo(13f, 18f)
+            }
+        }
+    }
 }

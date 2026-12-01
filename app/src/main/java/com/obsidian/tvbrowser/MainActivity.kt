@@ -129,6 +129,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShortBack() {
+        controller.activeTextExitCallback?.let { exitText ->
+            exitText()
+            return
+        }
         val chrome = controller.webChromeClient
         if (chrome != null && chrome.isInFullscreenVideo) {
             chrome.onHideCustomView()

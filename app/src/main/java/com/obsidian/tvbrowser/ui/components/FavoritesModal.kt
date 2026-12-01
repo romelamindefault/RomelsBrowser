@@ -11,26 +11,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,28 +50,36 @@ import com.obsidian.tvbrowser.ui.theme.speedFocusScale
 
 @Composable
 fun FavoritesPickerDialog(
+    isActive: Boolean,
+    focusRecoveryTick: Int,
     favorites: List<Favorite>,
+    onAddNew: () -> Unit,
     onSelect: (Favorite) -> Unit,
     onEdit: (Favorite) -> Unit,
+    onDelete: (Favorite) -> Unit,
     onDismiss: () -> Unit
 ) {
     val speedMode = LocalSpeedMode.current
     val focusScale = speedFocusScale(speedMode)
-    val closeFocus = remember { FocusRequester() }
+    val addFocus = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        runCatching { closeFocus.requestFocus() }
+    LaunchedEffect(isActive, focusRecoveryTick) {
+        if (isActive) {
+            withFrameNanos { }
+            runCatching { addFocus.requestFocus() }
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianColors.OverlayScrim),
+            .background(ObsidianColors.OverlayScrim)
+            .focusProperties { canFocus = isActive },
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 420.dp, max = 580.dp)
+                .widthIn(min = 480.dp, max = 660.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(ObsidianColors.Surface)
                 .padding(24.dp)
@@ -79,36 +89,81 @@ fun FavoritesPickerDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Favorites",
+                        text = "Favorites (${favorites.size})",
                         color = ObsidianColors.TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Click to open · Hold OK to rename, reorder, or delete",
+                        text = "Select to open, add new shortcuts, or edit/remove existing ones",
                         color = ObsidianColors.TextMuted,
                         fontSize = 12.sp
                     )
                 }
-                Surface(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .focusRequester(closeFocus),
-                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                    scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                    colors = obsidianSurfaceColors(),
-                    border = obsidianSurfaceBorder(radiusDp = 10)
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = ObsidianIcons.Close,
-                            contentDescription = "Close",
-                            tint = ObsidianColors.TextPrimary,
-                            modifier = Modifier.size(16.dp)
+                    Surface(
+                        onClick = onAddNew,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .focusRequester(addFocus),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                        colors = obsidianSurfaceColors(
+                            containerColor = ObsidianColors.Accent.copy(alpha = 0.16f),
+                            focusedContainerColor = ObsidianColors.SurfaceFocused
+                        ),
+                        border = obsidianSurfaceBorder(
+                            focusedColor = ObsidianColors.FocusRing,
+                            defaultColor = ObsidianColors.Accent,
+                            radiusDp = 10
                         )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = ObsidianIcons.Plus,
+                                contentDescription = "Add Favorite",
+                                tint = ObsidianColors.Accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Add Favorite",
+                                color = ObsidianColors.Accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(36.dp),
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                        colors = obsidianSurfaceColors(),
+                        border = obsidianSurfaceBorder(radiusDp = 10)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = ObsidianIcons.Close,
+                                contentDescription = "Close",
+                                tint = ObsidianColors.TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -117,65 +172,114 @@ fun FavoritesPickerDialog(
 
             if (favorites.isEmpty()) {
                 Text(
-                    text = "No favorites pinned yet. Use the Star button in the overlay bar to pin a site.",
+                    text = "No favorites saved yet. Select \"Add Favorite\" above to create one.",
                     color = ObsidianColors.TextSecondary,
                     fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 24.dp)
+                    modifier = Modifier.padding(vertical = 28.dp)
                 )
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.height(320.dp)
+                    modifier = Modifier.height(336.dp)
                 ) {
                     items(favorites, key = { it.id }) { fav ->
                         val badgeColor = ObsidianColors.FavoriteBadges[fav.accentIndex]
-                        Surface(
-                            onClick = { onSelect(fav) },
-                            onLongClick = { onEdit(fav) },
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-                            scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                            colors = obsidianSurfaceColors(
-                                containerColor = ObsidianColors.SurfaceElevated,
-                                focusedContainerColor = ObsidianColors.SurfaceFocused
-                            ),
-                            border = obsidianSurfaceBorder(radiusDp = 12)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            Surface(
+                                onClick = { onSelect(fav) },
+                                onLongClick = { onEdit(fav) },
+                                modifier = Modifier.weight(1f),
+                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                                scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                                colors = obsidianSurfaceColors(
+                                    containerColor = ObsidianColors.SurfaceElevated,
+                                    focusedContainerColor = ObsidianColors.SurfaceFocused
+                                ),
+                                border = obsidianSurfaceBorder(radiusDp = 12)
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(badgeColor),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Text(
-                                        text = fav.monogram,
-                                        color = ObsidianColors.TextPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(badgeColor),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = fav.monogram,
+                                            color = ObsidianColors.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = fav.title,
+                                            color = ObsidianColors.TextPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = fav.displayHost,
+                                            color = ObsidianColors.TextMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                onClick = { onEdit(fav) },
+                                modifier = Modifier.size(44.dp),
+                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                                scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                                colors = obsidianSurfaceColors(
+                                    containerColor = ObsidianColors.SurfaceElevated,
+                                    focusedContainerColor = ObsidianColors.SurfaceFocused
+                                ),
+                                border = obsidianSurfaceBorder(radiusDp = 12)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = ObsidianIcons.Edit,
+                                        contentDescription = "Edit ${fav.title}",
+                                        tint = ObsidianColors.Accent,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = fav.title,
-                                        color = ObsidianColors.TextPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = fav.displayHost,
-                                        color = ObsidianColors.TextMuted,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                            }
+
+                            Surface(
+                                onClick = { onDelete(fav) },
+                                modifier = Modifier.size(44.dp),
+                                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                                scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                                colors = obsidianSurfaceColors(
+                                    containerColor = ObsidianColors.SurfaceElevated,
+                                    focusedContainerColor = ObsidianColors.SurfaceFocused
+                                ),
+                                border = obsidianSurfaceBorder(radiusDp = 12)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = ObsidianIcons.Trash,
+                                        contentDescription = "Delete ${fav.title}",
+                                        tint = ObsidianColors.Danger,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
@@ -188,21 +292,30 @@ fun FavoritesPickerDialog(
 }
 
 @Composable
-fun EditFavoriteDialog(
-    favorite: Favorite,
-    onRename: (String) -> Unit,
-    onMoveEarlier: () -> Unit,
-    onMoveLater: () -> Unit,
-    onDelete: () -> Unit,
+fun AddEditFavoriteDialog(
+    favorite: Favorite?,
+    focusRecoveryTick: Int,
+    onSave: (title: String, url: String) -> Unit,
+    onMoveEarlier: (() -> Unit)?,
+    onMoveLater: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+    onRegisterTextExit: (((() -> Unit)?) -> Unit),
     onDismiss: () -> Unit
 ) {
+    val isEditingExisting = favorite != null
     val speedMode = LocalSpeedMode.current
     val focusScale = speedFocusScale(speedMode)
-    val initialFocus = remember { FocusRequester() }
-    var titleText by remember(favorite.id) { mutableStateOf(favorite.title) }
+    val urlFocus = remember { FocusRequester() }
+    val saveFocus = remember { FocusRequester() }
 
-    LaunchedEffect(favorite.id) {
-        runCatching { initialFocus.requestFocus() }
+    var titleText by remember(favorite?.id) { mutableStateOf(favorite?.title ?: "") }
+    var urlText by remember(favorite?.id) { mutableStateOf(favorite?.url ?: "") }
+    var validationError by remember(favorite?.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(favorite?.id, focusRecoveryTick) {
+        withFrameNanos { }
+        val target = if (isEditingExisting) saveFocus else urlFocus
+        runCatching { target.requestFocus() }
     }
 
     Box(
@@ -213,40 +326,67 @@ fun EditFavoriteDialog(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 380.dp, max = 480.dp)
+                .widthIn(min = 420.dp, max = 520.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(ObsidianColors.Surface)
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Edit Favorite",
+                text = if (isEditingExisting) "Edit Favorite" else "Add Favorite",
                 color = ObsidianColors.TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
             )
+
             Text(
-                text = favorite.url,
+                text = "TITLE",
                 color = ObsidianColors.TextMuted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.2.sp
+            )
+            TvTextInputField(
+                value = titleText,
+                onValueChange = { titleText = it },
+                placeholder = "Site name (optional, e.g. YouTube)",
+                focusScale = focusScale,
+                singleLine = true,
+                height = 44.dp,
+                imeAction = ImeAction.Done,
+                onRegisterTextExit = onRegisterTextExit,
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ObsidianColors.Bg)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                BasicTextField(
-                    value = titleText,
-                    onValueChange = { titleText = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = ObsidianColors.TextPrimary, fontSize = 14.sp),
-                    cursorBrush = SolidColor(ObsidianColors.Accent),
-                    modifier = Modifier.fillMaxWidth()
+            Text(
+                text = "URL",
+                color = ObsidianColors.TextMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.2.sp
+            )
+            TvTextInputField(
+                value = urlText,
+                onValueChange = {
+                    urlText = it
+                    validationError = null
+                },
+                placeholder = "https://example.com",
+                focusScale = focusScale,
+                surfaceFocusRequester = urlFocus,
+                singleLine = true,
+                height = 44.dp,
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Done,
+                onRegisterTextExit = onRegisterTextExit,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (validationError != null) {
+                Text(
+                    text = validationError ?: "",
+                    color = ObsidianColors.Danger,
+                    fontSize = 12.sp
                 )
             }
 
@@ -255,53 +395,64 @@ fun EditFavoriteDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TvActionButton(
-                    label = "Save Name",
+                    label = if (isEditingExisting) "Save Changes" else "Add Shortcut",
                     focusScale = focusScale,
                     onClick = {
-                        onRename(titleText)
-                        onDismiss()
+                        if (urlText.trim().isEmpty()) {
+                            validationError = "Please enter a website URL."
+                        } else {
+                            onSave(titleText, urlText)
+                            onDismiss()
+                        }
                     },
                     modifier = Modifier
                         .weight(1f)
-                        .focusRequester(initialFocus),
+                        .focusRequester(saveFocus),
                     accent = true
                 )
                 TvActionButton(
-                    label = "Move Earlier",
+                    label = "Cancel",
                     focusScale = focusScale,
-                    onClick = onMoveEarlier,
+                    onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TvActionButton(
-                    label = "Move Later",
-                    focusScale = focusScale,
-                    onClick = onMoveLater,
-                    modifier = Modifier.weight(1f)
-                )
-                TvActionButton(
-                    label = "Delete",
-                    focusScale = focusScale,
-                    onClick = {
-                        onDelete()
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                    danger = true
-                )
+            if (isEditingExisting) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onMoveEarlier != null) {
+                        TvActionButton(
+                            label = "Move Earlier",
+                            focusScale = focusScale,
+                            onClick = onMoveEarlier,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (onMoveLater != null) {
+                        TvActionButton(
+                            label = "Move Later",
+                            focusScale = focusScale,
+                            onClick = onMoveLater,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (onDelete != null) {
+                        TvActionButton(
+                            label = "Delete",
+                            focusScale = focusScale,
+                            onClick = {
+                                onDelete()
+                                onDismiss()
+                            },
+                            modifier = Modifier.weight(1f),
+                            danger = true
+                        )
+                    }
+                }
             }
-
-            TvActionButton(
-                label = "Done",
-                focusScale = focusScale,
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }

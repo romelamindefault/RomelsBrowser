@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,13 +23,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +52,8 @@ import com.obsidian.tvbrowser.ui.theme.speedFocusScale
 
 @Composable
 fun SettingsDialog(
+    isActive: Boolean,
+    focusRecoveryTick: Int,
     initialTab: Int,
     settings: BrowserSettings,
     adblockStats: AdblockStats,
@@ -72,21 +73,33 @@ fun SettingsDialog(
     onPasteRulesOrUrls: (String) -> Unit,
     onSaveCustomRules: (String) -> Unit,
     onOpenQrImport: () -> Unit,
+    onRegisterTextExit: (((() -> Unit)?) -> Unit),
     onDismiss: () -> Unit
 ) {
     val speedMode = LocalSpeedMode.current
     val focusScale = speedFocusScale(speedMode)
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
-    val closeFocus = remember { FocusRequester() }
+    val tab0Focus = remember { FocusRequester() }
+    val tab1Focus = remember { FocusRequester() }
+    val tab2Focus = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        runCatching { closeFocus.requestFocus() }
+    LaunchedEffect(isActive, focusRecoveryTick) {
+        if (isActive) {
+            withFrameNanos { }
+            val target = when (activeTab) {
+                0 -> tab0Focus
+                1 -> tab1Focus
+                else -> tab2Focus
+            }
+            runCatching { target.requestFocus() }
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianColors.OverlayScrim),
+            .background(ObsidianColors.OverlayScrim)
+            .focusProperties { canFocus = isActive },
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -104,16 +117,29 @@ fun SettingsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TabPill("Speed & General", activeTab == 0, focusScale) { activeTab = 0 }
-                    TabPill("Adblocker", activeTab == 1, focusScale) { activeTab = 1 }
-                    TabPill("Remote Controls", activeTab == 2, focusScale) { activeTab = 2 }
+                    TabPill(
+                        label = "Speed & General",
+                        selected = activeTab == 0,
+                        focusScale = focusScale,
+                        modifier = Modifier.focusRequester(tab0Focus)
+                    ) { activeTab = 0 }
+                    TabPill(
+                        label = "Adblocker",
+                        selected = activeTab == 1,
+                        focusScale = focusScale,
+                        modifier = Modifier.focusRequester(tab1Focus)
+                    ) { activeTab = 1 }
+                    TabPill(
+                        label = "Remote Controls",
+                        selected = activeTab == 2,
+                        focusScale = focusScale,
+                        modifier = Modifier.focusRequester(tab2Focus)
+                    ) { activeTab = 2 }
                 }
 
                 Surface(
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .focusRequester(closeFocus),
+                    modifier = Modifier.size(36.dp),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
                     colors = obsidianSurfaceColors(),
@@ -157,7 +183,8 @@ fun SettingsDialog(
                     onRemoveList = onRemoveList,
                     onPasteRulesOrUrls = onPasteRulesOrUrls,
                     onSaveCustomRules = onSaveCustomRules,
-                    onOpenQrImport = onOpenQrImport
+                    onOpenQrImport = onOpenQrImport,
+                    onRegisterTextExit = onRegisterTextExit
                 )
 
                 else -> RemoteControlsTab()
@@ -171,10 +198,12 @@ private fun TabPill(
     label: String,
     selected: Boolean,
     focusScale: Float,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
@@ -352,7 +381,8 @@ private fun AdblockerTab(
     onRemoveList: (String) -> Unit,
     onPasteRulesOrUrls: (String) -> Unit,
     onSaveCustomRules: (String) -> Unit,
-    onOpenQrImport: () -> Unit
+    onOpenQrImport: () -> Unit,
+    onRegisterTextExit: (((() -> Unit)?) -> Unit)
 ) {
     var pasteBox by remember { mutableStateOf("") }
     var editingCustom by remember(customRules) { mutableStateOf(customRules) }
@@ -488,29 +518,17 @@ private fun AdblockerTab(
         item {
             SectionTitle("Direct Copy-Paste (URLs or Raw Rules)")
             Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(84.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ObsidianColors.Bg)
-                    .padding(12.dp)
-            ) {
-                if (pasteBox.isEmpty()) {
-                    Text(
-                        text = "Paste filter list URLs (https://...) or raw rules (||ads.example.com^, 0.0.0.0 tracker.net, @@||ok.com^, ##.ad)...",
-                        color = ObsidianColors.TextMuted,
-                        fontSize = 12.sp
-                    )
-                }
-                BasicTextField(
-                    value = pasteBox,
-                    onValueChange = { pasteBox = it },
-                    textStyle = TextStyle(color = ObsidianColors.TextPrimary, fontSize = 12.sp),
-                    cursorBrush = SolidColor(ObsidianColors.Accent),
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            TvTextInputField(
+                value = pasteBox,
+                onValueChange = { pasteBox = it },
+                placeholder = "Select to paste filter list URLs (https://...) or raw rules (||ads.example.com^, 0.0.0.0 tracker.net, @@||ok.com^, ##.ad)...",
+                focusScale = focusScale,
+                singleLine = false,
+                height = 84.dp,
+                fontSize = 12.sp,
+                onRegisterTextExit = onRegisterTextExit,
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -543,29 +561,17 @@ private fun AdblockerTab(
         item {
             SectionTitle("Custom Raw Rules Editor")
             Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(92.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ObsidianColors.Bg)
-                    .padding(12.dp)
-            ) {
-                if (editingCustom.isEmpty()) {
-                    Text(
-                        text = "No custom rules saved yet.",
-                        color = ObsidianColors.TextMuted,
-                        fontSize = 12.sp
-                    )
-                }
-                BasicTextField(
-                    value = editingCustom,
-                    onValueChange = { editingCustom = it },
-                    textStyle = TextStyle(color = ObsidianColors.TextPrimary, fontSize = 12.sp),
-                    cursorBrush = SolidColor(ObsidianColors.Accent),
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            TvTextInputField(
+                value = editingCustom,
+                onValueChange = { editingCustom = it },
+                placeholder = "No custom rules saved yet. Select to edit.",
+                focusScale = focusScale,
+                singleLine = false,
+                height = 92.dp,
+                fontSize = 12.sp,
+                onRegisterTextExit = onRegisterTextExit,
+                modifier = Modifier.fillMaxWidth()
+            )
             Spacer(modifier = Modifier.height(8.dp))
             TvActionButton(
                 label = "Save Custom Rules",

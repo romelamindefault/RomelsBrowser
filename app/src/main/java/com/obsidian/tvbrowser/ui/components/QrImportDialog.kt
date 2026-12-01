@@ -23,12 +23,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +48,7 @@ import com.obsidian.tvbrowser.ui.theme.speedFocusScale
 
 @Composable
 fun QrImportDialog(
+    focusRecoveryTick: Int,
     getLists: () -> List<FilterListEntry>,
     getCustomRules: () -> String,
     getFavorites: () -> List<Favorite>,
@@ -95,14 +98,16 @@ fun QrImportDialog(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(focusRecoveryTick) {
+        withFrameNanos { }
         runCatching { closeFocus.requestFocus() }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianColors.OverlayScrim),
+            .background(ObsidianColors.OverlayScrim)
+            .focusProperties { canFocus = true },
         contentAlignment = Alignment.Center
     ) {
         Row(
