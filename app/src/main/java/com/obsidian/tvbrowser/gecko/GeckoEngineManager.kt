@@ -7,9 +7,9 @@ import android.util.Base64
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.adblock.SurrogateType
-import com.obsidian.tvbrowser.browser.UrlUtils
 import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.model.BrowserSettings
+import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
@@ -19,11 +19,14 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Process-wide singleton managing Mozilla GeckoRuntime (Firefox engine) and the built-in
  * Brave-style Shields WebExtension (`assets/shields_ext/`).
+ * Rules are pushed once over the native port so `webRequest.onBeforeRequest` runs 100% synchronously
+ * in memory without IPC roundtrips that could stall page loads.
  */
 object GeckoEngineManager {
 
@@ -33,6 +36,7 @@ object GeckoEngineManager {
 
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val syncExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile
     private var runtime: GeckoRuntime? = null
@@ -58,6 +62,11 @@ object GeckoEngineManager {
     private val requestSeq = AtomicInteger(1)
     private val scrollCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
     private val inputCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
+
+    private val ima3DataUrl: String by lazy {
+        val b64 = Base64.encodeToString(SurrogateType.IMA3_SURROGATE.body, Base64.NO_WRAP)
+        "data:application/javascript;base64,$b64"
+    }
 
     fun ensureInitialized(
         context: Context,
@@ -122,16 +131,11 @@ object GeckoEngineManager {
             cb.setSafeBrowsing(ContentBlocking.SafeBrowsing.NONE)
         }
 
-        pushConfigToExtension()
+        syncRulesAndConfigToExtension()
     }
 
     fun notifyRulesReloaded() {
-        val port = activePort ?: return
-        runCatching {
-            port.postMessage(JSONObject().apply {
-                put("type", "rulesUpdated")
-            })
-        }
+        syncRulesAndConfigToExtension()
     }
 
     fun setActiveTabSession(next: GeckoSession?) {
@@ -229,25 +233,6 @@ object GeckoEngineManager {
             ): GeckoResult<Any>? {
                 val obj = message as? JSONObject ?: return null
                 return when (obj.optString("type")) {
-                    "checkRequest" -> {
-                        val url = obj.optString("url")
-                        val pageUrl = obj.optString("pageUrl")
-                        val engine = adblockEngineRef
-                        val decision = engine?.evaluateRequest(
-                            url = url,
-                            pageHost = UrlUtils.extractHost(pageUrl),
-                            isMainFrame = false,
-                            adblockEnabled = adblockEnabled
-                        )
-                        val resp = JSONObject()
-                        resp.put("blocked", decision?.blocked == true)
-                        if (decision?.blocked == true && decision.surrogate == SurrogateType.IMA3_SURROGATE) {
-                            val b64 = Base64.encodeToString(SurrogateType.IMA3_SURROGATE.body, Base64.NO_WRAP)
-                            resp.put("surrogateDataUrl", "data:application/javascript;base64,$b64")
-                        }
-                        GeckoResult.fromValue(resp)
-                    }
-
                     "getPagePayload" -> {
                         val host = obj.optString("host").takeIf { it.isNotBlank() }
                         val engine = adblockEngineRef
@@ -280,6 +265,11 @@ object GeckoEngineManager {
                     override fun onPortMessage(message: Any, p: WebExtension.Port) {
                         val obj = message as? JSONObject ?: return
                         when (obj.optString("type")) {
+                            "blockedBatch" -> {
+                                val count = obj.optInt("count", 0)
+                                adblockEngineRef?.recordExternalBlocks(count)
+                            }
+
                             "scrollUpResult" -> {
                                 val id = obj.optInt("reqId", -1)
                                 val canUp = obj.optBoolean("canScrollUp", false)
@@ -306,7 +296,7 @@ object GeckoEngineManager {
                         }
                     }
                 })
-                pushConfigToExtension()
+                syncRulesAndConfigToExtension()
             }
         }
 
@@ -320,16 +310,43 @@ object GeckoEngineManager {
             )
     }
 
-    private fun pushConfigToExtension() {
+    private fun syncRulesAndConfigToExtension() {
         val port = activePort ?: return
-        runCatching {
-            port.postMessage(JSONObject().apply {
-                put("type", "configUpdated")
-                put("adblockEnabled", adblockEnabled)
-                put("scriptletsEnabled", scriptletsEnabled)
-                put("webpageBoostEnabled", webpageBoostEnabled)
+        val engine = adblockEngineRef
+        val abOn = adblockEnabled
+        val scrOn = scriptletsEnabled
+        val boostOn = webpageBoostEnabled
+
+        syncExecutor.execute {
+            val rules = engine?.exportExtensionRules()
+            val blockedArr = JSONArray()
+            val allowedArr = JSONArray()
+            val patternArr = JSONArray()
+
+            if (rules != null) {
+                for (d in rules.blockedDomains) blockedArr.put(d)
+                for (d in rules.allowedDomains) allowedArr.put(d)
+                for (p in rules.blockedPatterns) patternArr.put(p)
+            }
+
+            val payload = JSONObject().apply {
+                put("type", "syncRules")
+                put("adblockEnabled", abOn)
+                put("scriptletsEnabled", scrOn)
+                put("webpageBoostEnabled", boostOn)
                 put("speedBoostCss", WebViewScripts.SPEED_BOOST_CSS)
-            })
+                put("ima3SurrogateDataUrl", ima3DataUrl)
+                put("blockedDomains", blockedArr)
+                put("allowedDomains", allowedArr)
+                put("blockedPatterns", patternArr)
+            }
+
+            mainHandler.post {
+                val curPort = activePort
+                if (curPort === port) {
+                    runCatching { curPort.postMessage(payload) }
+                }
+            }
         }
     }
 }

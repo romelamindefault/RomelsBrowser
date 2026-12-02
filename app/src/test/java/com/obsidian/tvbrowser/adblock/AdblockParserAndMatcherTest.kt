@@ -298,4 +298,18 @@ class AdblockParserAndMatcherTest {
         assertTrue(snapshot.shouldBlock("https://ads.doubleclick.net/hls/segment001.ts", "stream.example"))
         assertTrue(snapshot.shouldBlock("https://cdn.stream.example/hls/preroll/segment001.ts", "stream.example"))
     }
+
+    @Test
+    fun exportedShieldsRules_includeParsedBlockedAndAllowedDomains() {
+        val rules = """
+            ||doubleclick.net^
+            0.0.0.0 ads.example.com
+            @@||safe.example.com^
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+        assertTrue(snapshot.exportedBlockedDomains.contains("doubleclick.net"))
+        assertTrue(snapshot.exportedBlockedDomains.contains("ads.example.com"))
+        assertTrue(snapshot.exportedAllowedDomains.contains("safe.example.com"))
+    }
 }

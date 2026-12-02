@@ -1,21 +1,27 @@
 package com.obsidian.tvbrowser
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockRepository
+import com.obsidian.tvbrowser.browser.GeckoVirtualCursorLayout
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
+import com.obsidian.tvbrowser.gecko.GeckoEngineManager
 import com.obsidian.tvbrowser.ui.BrowserApp
 import com.obsidian.tvbrowser.ui.BrowserController
 
@@ -54,7 +60,34 @@ class MainActivity : ComponentActivity() {
 
         extractExternalUrl(intent)?.let { pendingExternalUrl = it }
 
-        setContent {
+        val cursorLayout = GeckoVirtualCursorLayout(this)
+        val composeView = ComposeView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        }
+
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#090A0D"))
+            addView(
+                cursorLayout,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            addView(
+                composeView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        controller.cursorLayout = cursorLayout
+        setContentView(rootContainer)
+
+        composeView.setContent {
             BrowserApp(
                 controller = controller,
                 settingsRepo = settingsRepo,
@@ -195,6 +228,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(backLongPressRunnable)
+        GeckoEngineManager.setActiveTabSession(null)
         adblockEngine.shutdown()
         super.onDestroy()
     }

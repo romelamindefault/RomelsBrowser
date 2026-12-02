@@ -6,6 +6,8 @@ class AdblockRuleBuilder {
 
     private val blockedDomains = CompactDomainSet.Builder(4096)
     private val allowedDomains = CompactDomainSet.Builder(256)
+    private val exportedBlockedDomains = LinkedHashSet<String>(1024)
+    private val exportedAllowedDomains = LinkedHashSet<String>(128)
     private val blockedPatterns = LinkedHashSet<String>(512)
     private val allowedPatterns = LinkedHashSet<String>(128)
     private val globalCosmetic = LinkedHashSet<String>(256)
@@ -113,6 +115,9 @@ class AdblockRuleBuilder {
             val host = token.trim().lowercase(Locale.US)
             if (host.isNotEmpty() && !IGNORED_HOSTS.contains(host) && isValidDomain(host)) {
                 blockedDomains.add(host)
+                if (exportedBlockedDomains.size < MAX_EXPORTED_BLOCKED_DOMAINS) {
+                    exportedBlockedDomains.add(host)
+                }
             }
         }
         return true
@@ -254,7 +259,17 @@ class AdblockRuleBuilder {
         }
 
         if (isDomainOnly) {
-            if (isException) allowedDomains.add(finalPattern) else blockedDomains.add(finalPattern)
+            if (isException) {
+                allowedDomains.add(finalPattern)
+                if (exportedAllowedDomains.size < MAX_EXPORTED_ALLOWED_DOMAINS) {
+                    exportedAllowedDomains.add(finalPattern)
+                }
+            } else {
+                blockedDomains.add(finalPattern)
+                if (exportedBlockedDomains.size < MAX_EXPORTED_BLOCKED_DOMAINS) {
+                    exportedBlockedDomains.add(finalPattern)
+                }
+            }
         } else {
             if (isException) {
                 allowedPatterns.add(finalPattern)
@@ -368,12 +383,16 @@ class AdblockRuleBuilder {
             domainCosmeticSelectors = domainMap,
             domainScriptlets = scriptletMap,
             conditionalBlockRules = conditionalBlockRules.toList(),
-            conditionalAllowRules = conditionalAllowRules.toList()
+            conditionalAllowRules = conditionalAllowRules.toList(),
+            exportedBlockedDomains = exportedBlockedDomains.toList(),
+            exportedAllowedDomains = exportedAllowedDomains.toList()
         )
     }
 
     companion object {
         private const val MAX_BLOCKED_PATTERNS = 25_000
+        private const val MAX_EXPORTED_BLOCKED_DOMAINS = 25_000
+        private const val MAX_EXPORTED_ALLOWED_DOMAINS = 2_000
         private const val MAX_CONDITIONAL_RULES = 12_000
         private const val MAX_GLOBAL_COSMETIC = 1_500
         private const val MAX_DOMAIN_COSMETIC_ENTRIES = 12_000

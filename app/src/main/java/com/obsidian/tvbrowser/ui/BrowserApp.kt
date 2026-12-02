@@ -31,7 +31,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -153,6 +152,26 @@ fun BrowserApp(
         ).also { controller.tabManager = it }
     }
 
+    // Wire native GeckoVirtualCursorLayout callbacks once mounted in MainActivity's root FrameLayout
+    LaunchedEffect(controller.cursorLayout, tabManager) {
+        val cl = controller.cursorLayout ?: return@LaunchedEffect
+        cl.onTopEdgeSummon = {
+            if (!controller.isHomeScreen &&
+                !controller.hasAnyModalOpen &&
+                !controller.isVideoFullscreen
+            ) {
+                controller.showOverlay = true
+            }
+        }
+        cl.onCheckCanScrollUp = { fx, fy, cb ->
+            GeckoEngineManager.queryCanScrollUp(fx, fy, cb)
+        }
+        cl.onCheckInputFocus = { cb ->
+            GeckoEngineManager.queryInputFocus(cb)
+        }
+        tabManager.getActiveSession()?.let { cl.attachSession(it) }
+    }
+
     val tabs by tabManager.tabs.collectAsState()
     val activeTabId by tabManager.activeTabId.collectAsState()
     val activeTab: BrowserTabState? = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
@@ -225,6 +244,11 @@ fun BrowserApp(
         }
     }
 
+    // Re-sync Shields rules into background.js whenever disk filter lists finish loading/updating
+    LaunchedEffect(adblockStats) {
+        GeckoEngineManager.notifyRulesReloaded()
+    }
+
     // Keep screen on and hide system bars during fullscreen video playback
     LaunchedEffect(controller.isVideoFullscreen) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
@@ -256,7 +280,7 @@ fun BrowserApp(
         controller.cursorLayout?.let { cl ->
             cl.isVideoFullscreen = controller.isVideoFullscreen
             cl.setCursorEnabled(showVirtualCursor)
-            syncCursorLayoutFocus(cl, controller.isHomeScreen, allowGeckoFocus || controller.isVideoFullscreen)
+            syncCursorLayoutFocus(cl, allowGeckoFocus || controller.isVideoFullscreen)
         }
     }
 
@@ -306,10 +330,10 @@ fun BrowserApp(
     val isSettingsActive = controller.showSettings && !controller.showQrModal
 
     ObsidianTheme(speedMode = settings.speedMode) {
+        // Transparent root Box so the native GeckoVirtualCursorLayout underneath stays 100% visible
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianColors.Bg)
                 .onFocusChanged { rootHasFocus = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
                     if (!allowGeckoFocus &&
@@ -330,35 +354,6 @@ fun BrowserApp(
                     }
                 }
         ) {
-            // Hardware-accelerated GeckoView + TV Virtual Cursor Container
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { ctx ->
-                    GeckoVirtualCursorLayout(ctx).apply {
-                        onTopEdgeSummon = {
-                            if (!controller.isHomeScreen &&
-                                !controller.hasAnyModalOpen &&
-                                !controller.isVideoFullscreen
-                            ) {
-                                controller.showOverlay = true
-                            }
-                        }
-                        onCheckCanScrollUp = { fx, fy, cb ->
-                            GeckoEngineManager.queryCanScrollUp(fx, fy, cb)
-                        }
-                        onCheckInputFocus = { cb ->
-                            GeckoEngineManager.queryInputFocus(cb)
-                        }
-                        controller.cursorLayout = this
-                        tabManager.getActiveSession()?.let { attachSession(it) }
-                    }
-                },
-                update = { cl ->
-                    cl.isVideoFullscreen = controller.isVideoFullscreen
-                    syncCursorLayoutFocus(cl, controller.isHomeScreen, allowGeckoFocus || controller.isVideoFullscreen)
-                }
-            )
-
             // Thin 2dp top loading progress hairline while browsing
             if (!controller.isHomeScreen &&
                 !controller.isVideoFullscreen &&
@@ -381,7 +376,7 @@ fun BrowserApp(
                 }
             }
 
-            // Minimal Home Screen
+            // Minimal Home Screen (opaque bg inside HomeScreen covers GeckoView only when on Home)
             AnimatedVisibility(
                 visible = controller.isHomeScreen,
                 enter = speedEnter(settings.speedMode),
@@ -615,12 +610,11 @@ fun BrowserApp(
 
 private fun syncCursorLayoutFocus(
     cl: GeckoVirtualCursorLayout,
-    hideLayout: Boolean,
     allowGeckoFocus: Boolean
 ) {
-    val targetVis = if (hideLayout) View.INVISIBLE else View.VISIBLE
-    if (cl.visibility != targetVis) {
-        cl.visibility = targetVis
+    // Keep GeckoView always View.VISIBLE so its hardware SurfaceView never detaches or goes black
+    if (cl.visibility != View.VISIBLE) {
+        cl.visibility = View.VISIBLE
     }
     val targetDesc = if (allowGeckoFocus) {
         ViewGroup.FOCUS_AFTER_DESCENDANTS

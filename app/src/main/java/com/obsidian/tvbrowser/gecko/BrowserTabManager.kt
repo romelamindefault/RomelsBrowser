@@ -268,7 +268,9 @@ class BrowserTabManager(
                 val uri = request.uri
                 val allowed = uri.startsWith("http://", ignoreCase = true) ||
                     uri.startsWith("https://", ignoreCase = true) ||
-                    uri.startsWith("about:", ignoreCase = true)
+                    uri.startsWith("about:", ignoreCase = true) ||
+                    uri.startsWith("blob:", ignoreCase = true) ||
+                    uri.startsWith("data:", ignoreCase = true)
                 return GeckoResult.fromValue(if (allowed) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
             }
 

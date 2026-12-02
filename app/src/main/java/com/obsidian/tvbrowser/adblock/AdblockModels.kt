@@ -43,6 +43,12 @@ data class AdblockDecision(
     val surrogate: SurrogateType? = null
 )
 
+data class ExtensionShieldsRules(
+    val blockedDomains: List<String>,
+    val allowedDomains: List<String>,
+    val blockedPatterns: List<String>
+)
+
 class AdblockSnapshot(
     val blockedDomains: CompactDomainSet,
     val allowedDomains: CompactDomainSet,
@@ -52,7 +58,9 @@ class AdblockSnapshot(
     val domainCosmeticSelectors: Map<String, List<String>>,
     val domainScriptlets: Map<String, List<ScriptletRule>> = emptyMap(),
     val conditionalBlockRules: List<ConditionalNetworkRule> = emptyList(),
-    val conditionalAllowRules: List<ConditionalNetworkRule> = emptyList()
+    val conditionalAllowRules: List<ConditionalNetworkRule> = emptyList(),
+    val exportedBlockedDomains: List<String> = emptyList(),
+    val exportedAllowedDomains: List<String> = emptyList()
 ) {
     val stats: AdblockStats = AdblockStats(
         domainRuleCount = blockedDomains.size,

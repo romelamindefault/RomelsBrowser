@@ -93,6 +93,21 @@ class AdblockEngine(private val repository: AdblockRepository) {
         _totalBlockedCount.value = totalBlockedCounter.incrementAndGet()
     }
 
+    fun recordExternalBlocks(count: Int) {
+        if (count <= 0) return
+        _pageBlockedCount.value = pageBlockedCounter.addAndGet(count)
+        _totalBlockedCount.value = totalBlockedCounter.addAndGet(count)
+    }
+
+    fun exportExtensionRules(): ExtensionShieldsRules {
+        val snap = snapshot
+        return ExtensionShieldsRules(
+            blockedDomains = snap.exportedBlockedDomains,
+            allowedDomains = snap.exportedAllowedDomains,
+            blockedPatterns = snap.blockedPatterns.take(1500)
+        )
+    }
+
     fun getCosmeticCss(pageHost: String?): String = snapshot.getCosmeticCss(pageHost)
 
     fun getScriptletsForHost(pageHost: String?): List<ScriptletRule> = snapshot.getScriptletsForHost(pageHost)
