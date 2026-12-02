@@ -161,11 +161,11 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
 
     fun attachSession(session: GeckoSession?) {
         val current = geckoView.session
-        if (current === session) return
+        if (current === session && session != null && session.isOpen) return
         if (current != null) {
             geckoView.releaseSession()
         }
-        if (session != null) {
+        if (session != null && session.isOpen) {
             geckoView.setSession(session)
         }
     }

@@ -104,6 +104,9 @@ object GeckoEngineManager {
                 .automaticFontSizeAdjustment(false)
                 .globalPrivacyControlEnabled(true)
                 .useMaxScreenDepth(true)
+                .fissionEnabled(false)
+                .extensionsProcessEnabled(false)
+                .lowMemoryDetection(true)
                 .contentBlocking(buildContentBlockingSettings(initialSettings.adblockEnabled))
                 .build()
 
@@ -292,11 +295,13 @@ object GeckoEngineManager {
                 return when (obj.optString("type")) {
                     "getPagePayload" -> {
                         val host = obj.optString("host").takeIf { it.isNotBlank() }
+                        val isYouTube = ScriptletEngine.isYouTubeHost(host)
                         val engine = adblockEngineRef
                         val abOn = adblockEnabled
                         val scrOn = scriptletsEnabled
+                        val applyBoost = webpageBoostEnabled && !isYouTube
                         val cosmetic = if (abOn && engine != null) engine.getCosmeticCss(host) else ""
-                        val bundle = if (abOn && scrOn && engine != null) {
+                        val bundle = if (abOn && scrOn && !isYouTube && engine != null) {
                             ScriptletEngine.buildScriptletBundle(host, engine.getScriptletsForHost(host))
                         } else {
                             ""
@@ -304,7 +309,7 @@ object GeckoEngineManager {
                         val resp = JSONObject().apply {
                             put("adblockEnabled", abOn)
                             put("scriptletsEnabled", scrOn)
-                            put("webpageBoostEnabled", webpageBoostEnabled)
+                            put("webpageBoostEnabled", applyBoost)
                             put("speedBoostCss", WebViewScripts.SPEED_BOOST_CSS)
                             put("cosmeticCss", cosmetic)
                             put("scriptletBundle", bundle)

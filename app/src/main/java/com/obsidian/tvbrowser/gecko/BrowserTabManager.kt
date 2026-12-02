@@ -42,8 +42,10 @@ class BrowserTabManager(
 
     private data class TabEntry(
         val id: String,
-        val session: GeckoSession,
-        var state: BrowserTabState
+        var session: GeckoSession,
+        var state: BrowserTabState,
+        var lastCrashMs: Long = 0L,
+        var recentCrashCount: Int = 0
     )
 
     private val entries = mutableListOf<TabEntry>()
@@ -67,8 +69,14 @@ class BrowserTabManager(
     ): GeckoSession {
         val current = entries.firstOrNull { it.id == _activeTabId.value }
         if (current != null) {
+            if (!current.session.isOpen) {
+                replaceEntrySession(current)
+            }
             applySettingsToSession(current.session, viewMode, adblockEnabled)
             activateEntry(current)
+            if (current.state.isLoading) {
+                runCatching { current.session.stop() }
+            }
             current.session.loadUri(url)
             return current.session
         }
@@ -171,14 +179,7 @@ class BrowserTabManager(
         onFullscreenChanged(target.state.isFullscreen)
     }
 
-    private fun createEntry(viewMode: BrowserViewMode, adblockEnabled: Boolean): TabEntry {
-        while (entries.size >= MAX_TABS) {
-            val evict = entries.firstOrNull { it.id != _activeTabId.value } ?: entries.first()
-            entries.remove(evict)
-            runCatching { evict.session.close() }
-        }
-
-        val tabId = UUID.randomUUID().toString()
+    private fun buildSession(viewMode: BrowserViewMode, adblockEnabled: Boolean): GeckoSession {
         val settings = GeckoSessionSettings.Builder()
             .useTrackingProtection(adblockEnabled)
             .userAgentMode(
@@ -202,8 +203,18 @@ class BrowserTabManager(
             }
             .suspendMediaWhenInactive(true)
             .build()
+        return GeckoSession(settings)
+    }
 
-        val session = GeckoSession(settings)
+    private fun createEntry(viewMode: BrowserViewMode, adblockEnabled: Boolean): TabEntry {
+        while (entries.size >= MAX_TABS) {
+            val evict = entries.firstOrNull { it.id != _activeTabId.value } ?: entries.first()
+            entries.remove(evict)
+            runCatching { evict.session.close() }
+        }
+
+        val tabId = UUID.randomUUID().toString()
+        val session = buildSession(viewMode, adblockEnabled)
         val initialState = BrowserTabState(id = tabId)
         val entry = TabEntry(id = tabId, session = session, state = initialState)
         attachDelegates(entry)
@@ -211,6 +222,33 @@ class BrowserTabManager(
         entries.add(entry)
         publishTabs()
         return entry
+    }
+
+    private fun replaceEntrySession(entry: TabEntry): GeckoSession {
+        val old = entry.session
+        runCatching {
+            old.setActive(false)
+            if (old.isOpen) {
+                old.close()
+            }
+        }
+        val fresh = buildSession(getViewMode(), getAdblockEnabled())
+        entry.session = fresh
+        entry.state = entry.state.copy(
+            canGoBack = false,
+            canGoForward = false,
+            isLoading = false,
+            progress = 100,
+            isFullscreen = false
+        )
+        attachDelegates(entry)
+        fresh.open(runtime)
+        if (_activeTabId.value == entry.id) {
+            activateEntry(entry)
+        } else {
+            publishTabs()
+        }
+        return fresh
     }
 
     private fun attachDelegates(entry: TabEntry) {
@@ -394,16 +432,69 @@ class BrowserTabManager(
         }
     }
 
-    private fun recoverSessionAfterTermination(id: String, session: GeckoSession) {
-        if (!session.isOpen) {
-            session.open(runtime)
-        }
-        val lastUrl = entries.firstOrNull { it.id == id }?.state?.url.orEmpty()
-        if (lastUrl.isNotBlank() && !lastUrl.startsWith("data:")) {
-            session.loadUri(lastUrl)
+    private fun recoverSessionAfterTermination(id: String, deadSession: GeckoSession) {
+        val entry = entries.firstOrNull { it.id == id } ?: return
+        if (entry.session !== deadSession) return
+
+        val now = System.currentTimeMillis()
+        if (now - entry.lastCrashMs < 20_000L) {
+            entry.recentCrashCount += 1
         } else {
-            updateTabState(id) { it.copy(isLoading = false, progress = 100) }
+            entry.recentCrashCount = 1
         }
+        entry.lastCrashMs = now
+
+        val lastUrl = entry.state.url
+        val fresh = replaceEntrySession(entry)
+        if (entry.recentCrashCount <= 1 && lastUrl.isNotBlank() && !lastUrl.startsWith("data:")) {
+            fresh.loadUri(lastUrl)
+        } else {
+            val html = buildCrashRecoveryHtml(lastUrl)
+            val b64 = Base64.encodeToString(html.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            fresh.loadUri("data:text/html;charset=utf-8;base64,$b64")
+        }
+    }
+
+    private fun buildCrashRecoveryHtml(url: String): String {
+        val safeUri = escapeHtml(url.takeIf { it.isNotBlank() } ?: "Current page")
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <style>
+                body {
+                  margin: 0;
+                  min-height: 100vh;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  background: #090A0D;
+                  color: #F1F5F9;
+                  font-family: sans-serif;
+                }
+                .card {
+                  max-width: 560px;
+                  padding: 28px 32px;
+                  border-radius: 14px;
+                  background: #12151C;
+                  border: 1px solid #262C3A;
+                }
+                h1 { margin: 0 0 10px; font-size: 20px; color: #38BDF8; }
+                p { margin: 8px 0; font-size: 14px; line-height: 1.5; color: #CBD5E1; word-break: break-all; }
+                .hint { margin-top: 14px; font-size: 13px; color: #94A3B8; }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h1>This page ran out of memory on TV</h1>
+                <p>$safeUri</p>
+                <div class="hint">Press Back or open another site from Home.</div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     private fun buildErrorHtml(uri: String?, error: WebRequestError): String {

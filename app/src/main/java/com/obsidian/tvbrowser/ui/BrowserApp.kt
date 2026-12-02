@@ -333,6 +333,9 @@ fun BrowserApp(
     fun closeNativePlayer(markDismissed: Boolean = true) {
         cancelServerSwitchTimeout()
         val current = controller.activeNativeStream
+        if (current == null && controller.nativePlayerHost?.visibility != View.VISIBLE) {
+            return
+        }
         if (markDismissed && current != null) {
             controller.dismissedStreamKeys += StreamUrlClassifier.deduplicationKey(current.url)
         }
