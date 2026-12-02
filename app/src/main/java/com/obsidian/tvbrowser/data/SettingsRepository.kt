@@ -26,7 +26,7 @@ class SettingsRepository(context: Context) {
         val viewMode = BrowserViewMode.fromKey(prefs.getString(KEY_VIEW_MODE, BrowserViewMode.DESKTOP.key))
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
         val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
-        val nativePlayerEnabled = prefs.getBoolean(KEY_NATIVE_PLAYER_ENABLED, true)
+        val nativePlayerEnabled = prefs.getBoolean(KEY_NATIVE_PLAYER_ENABLED, false)
         return BrowserSettings(
             speedMode = speed,
             webpageBoostEnabled = webpageBoost,
@@ -85,6 +85,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_VIEW_MODE = "browser_view_mode"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
         private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
-        private const val KEY_NATIVE_PLAYER_ENABLED = "native_player_enabled"
+        private const val KEY_NATIVE_PLAYER_ENABLED = "auto_native_player_enabled"
     }
 }

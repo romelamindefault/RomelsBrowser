@@ -73,5 +73,5 @@ data class BrowserSettings(
     val viewMode: BrowserViewMode = BrowserViewMode.DESKTOP,
     val adblockEnabled: Boolean = true,
     val scriptletsEnabled: Boolean = true,
-    val nativePlayerEnabled: Boolean = true
+    val nativePlayerEnabled: Boolean = false
 )

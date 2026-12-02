@@ -1,6 +1,7 @@
 package com.obsidian.tvbrowser.ui
 
 import android.app.Activity
+import android.graphics.RectF
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -8,11 +9,16 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,14 +31,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -60,7 +76,10 @@ import com.obsidian.tvbrowser.ui.components.NativeVideoPlayerOverlay
 import com.obsidian.tvbrowser.ui.components.QrImportDialog
 import com.obsidian.tvbrowser.ui.components.SettingsDialog
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
+import com.obsidian.tvbrowser.ui.theme.ObsidianIcons
 import com.obsidian.tvbrowser.ui.theme.ObsidianTheme
+import com.obsidian.tvbrowser.ui.theme.obsidianSurfaceBorder
+import com.obsidian.tvbrowser.ui.theme.obsidianSurfaceColors
 import com.obsidian.tvbrowser.ui.theme.speedEnter
 import com.obsidian.tvbrowser.ui.theme.speedExit
 import kotlinx.coroutines.Dispatchers
@@ -245,6 +264,9 @@ fun BrowserApp(
     var lastBasePageUrl by remember { mutableStateOf("") }
     var serverSwitchTimeoutJob by remember { mutableStateOf<Job?>(null) }
     var pendingSwitchStartPosMs by remember { mutableStateOf(0L) }
+    var floatingPillBounds by remember { mutableStateOf<RectF?>(null) }
+    var fullscreenPillVisible by remember { mutableStateOf(true) }
+    var fullscreenPillActivityTick by remember { mutableIntStateOf(0) }
 
     fun cancelServerSwitchTimeout() {
         serverSwitchTimeoutJob?.cancel()
@@ -344,6 +366,44 @@ fun BrowserApp(
         controller.nativePlayerHost?.visibility = View.GONE
         controller.cursorLayout?.visibility = View.VISIBLE
         tabManager.getActiveSession()?.setActive(true)
+    }
+
+    LaunchedEffect(controller.cursorLayout) {
+        val cl = controller.cursorLayout ?: return@LaunchedEffect
+        cl.onFullscreenUserActivity = {
+            fullscreenPillVisible = true
+            fullscreenPillActivityTick++
+        }
+        cl.onInterceptCursorClick = { x, y ->
+            val bounds = floatingPillBounds
+            val stream = controller.lastDetectedStream
+            if (bounds != null &&
+                stream != null &&
+                !controller.isHomeScreen &&
+                !controller.isNativePlayerActive &&
+                !controller.showOverlay &&
+                !controller.hasAnyModalOpen &&
+                x >= bounds.left - 8f &&
+                x <= bounds.right + 8f &&
+                y >= bounds.top - 8f &&
+                y <= bounds.bottom + 8f
+            ) {
+                openNativePlayer(stream)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    LaunchedEffect(controller.isVideoFullscreen, controller.lastDetectedStream, fullscreenPillActivityTick) {
+        if (controller.isVideoFullscreen && controller.lastDetectedStream != null) {
+            fullscreenPillVisible = true
+            delay(5000L)
+            fullscreenPillVisible = false
+        } else {
+            fullscreenPillVisible = true
+        }
     }
 
     fun clearPageMediaState() {
@@ -629,6 +689,68 @@ fun BrowserApp(
                             .fillMaxWidth(loadProgress / 100f)
                             .background(ObsidianColors.AccentStrong)
                     )
+                }
+            }
+
+            // Floating switch pill to open Native 4K Hardware Player anytime a stream is detected
+            val detectedForPill = controller.lastDetectedStream
+            val showFloating4kPill = detectedForPill != null &&
+                !controller.isHomeScreen &&
+                !controller.isNativePlayerActive &&
+                !controller.showOverlay &&
+                !controller.hasAnyModalOpen &&
+                (!controller.isVideoFullscreen || fullscreenPillVisible)
+
+            LaunchedEffect(showFloating4kPill) {
+                if (!showFloating4kPill) {
+                    floatingPillBounds = null
+                }
+            }
+
+            if (showFloating4kPill && detectedForPill != null) {
+                Surface(
+                    onClick = { openNativePlayer(detectedForPill) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 14.dp, end = 20.dp)
+                        .height(34.dp)
+                        .focusProperties { canFocus = false }
+                        .onGloballyPositioned { coords ->
+                            val r = coords.boundsInRoot()
+                            floatingPillBounds = RectF(r.left, r.top, r.right, r.bottom)
+                        },
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+                    colors = obsidianSurfaceColors(
+                        containerColor = ObsidianColors.SurfaceElevated.copy(alpha = 0.92f),
+                        focusedContainerColor = ObsidianColors.SurfaceFocused
+                    ),
+                    border = obsidianSurfaceBorder(
+                        focusedColor = ObsidianColors.FocusRing,
+                        defaultColor = ObsidianColors.Accent,
+                        radiusDp = 50
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = ObsidianIcons.Play,
+                            contentDescription = "Open Native 4K Player",
+                            tint = ObsidianColors.Accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "4K Player",
+                            color = ObsidianColors.Accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 

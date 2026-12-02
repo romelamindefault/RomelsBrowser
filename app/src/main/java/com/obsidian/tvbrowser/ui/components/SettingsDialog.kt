@@ -351,8 +351,8 @@ private fun GeneralAndSpeedTab(
         )
 
         ToggleRow(
-            title = "Native 4K Hardware Player (ExoPlayer)",
-            subtitle = "Auto-opens HLS/DASH/MP4 video streams in hardware SurfaceView for true colors & smooth UI",
+            title = "Auto-Open Native 4K Player (ExoPlayer)",
+            subtitle = "OFF (default): starts in embedded player with a floating 4K Player button. ON: auto-opens streams.",
             checked = settings.nativePlayerEnabled,
             focusScale = focusScale,
             onClick = { onToggleNativePlayer(!settings.nativePlayerEnabled) }
@@ -756,7 +756,7 @@ private fun RemoteControlsTab() {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
         ControlHintRow("OK / Center", "Click at cursor (opens keyboard in text fields)")
         ControlHintRow("Fullscreen Video", "Hardware GeckoView player; cursor auto-hides after 2.5s (move D-pad to reveal controls)")
-        ControlHintRow("Native 4K Player", "Left/Right skips 10s, OK pauses, Up/Down opens HUD (Quality/CC/Speed/Aspect), Back exits")
+        ControlHintRow("Native 4K Player", "Click floating '4K Player' pill (or in Menu bar); Left/Right skips 10s, Up/Down opens HUD, Back exits")
         ControlHintRow("Menu or Long-Press Back", "Toggle Brave Multi-Tab Bar & Shields overlay while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Multi-Tab & Shields Bar when scrolled to top")
         ControlHintRow("Back", "Exit fullscreen video -> Close modal/overlay -> Tab Back -> Home -> Exit")

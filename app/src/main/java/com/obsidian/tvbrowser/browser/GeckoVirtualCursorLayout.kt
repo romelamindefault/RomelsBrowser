@@ -38,6 +38,8 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
     var onTopEdgeSummon: (() -> Unit)? = null
     var onCheckCanScrollUp: ((normX: Float, normY: Float, callback: (Boolean) -> Unit) -> Unit)? = null
     var onCheckInputFocus: ((callback: (Boolean) -> Unit) -> Unit)? = null
+    var onInterceptCursorClick: ((x: Float, y: Float) -> Boolean)? = null
+    var onFullscreenUserActivity: (() -> Unit)? = null
 
     @Volatile
     var isImeVisible: Boolean = false
@@ -272,6 +274,7 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
                 cursorOverlay.visibility = View.VISIBLE
             }
             scheduleFullscreenCursorHide()
+            onFullscreenUserActivity?.invoke()
         } else {
             cancelFullscreenCursorHide()
             if (cursorOverlay.visibility != View.VISIBLE) {
@@ -421,6 +424,9 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
 
         val x = cursorX
         val y = cursorY
+        if (onInterceptCursorClick?.invoke(x, y) == true) {
+            return
+        }
         val skipImeCheck = isVideoFullscreen
         if (!geckoView.hasFocus()) {
             geckoView.requestFocus(View.FOCUS_DOWN)
