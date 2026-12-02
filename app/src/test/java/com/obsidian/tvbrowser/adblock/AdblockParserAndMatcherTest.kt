@@ -279,4 +279,23 @@ class AdblockParserAndMatcherTest {
         assertTrue(snapshot.shouldBlock("https://www.youtube.com/api/stats/ads?v=1", "www.youtube.com"))
         assertTrue(snapshot.shouldBlock("https://googleads.g.doubleclick.net/pagead/view", "www.youtube.com"))
     }
+
+    @Test
+    fun segmentedMediaChunks_fastPathCleanStreams_whileStillBlockingAdDomainsAndAdSegments() {
+        val rules = """
+            *segment*
+            /hls/
+            ||doubleclick.net^
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        // Clean .m4s / .ts chunks fast-path past pattern rules for zero-stutter 4K buffering
+        assertFalse(snapshot.shouldBlock("https://cdn.stream.example/hls/4k/segment001.m4s?token=abc", "stream.example"))
+        assertFalse(snapshot.shouldBlock("https://cdn.stream.example/hls/2160p/segment002.ts", "stream.example"))
+
+        // Ad domains and ad-tagged segments are still blocked
+        assertTrue(snapshot.shouldBlock("https://ads.doubleclick.net/hls/segment001.ts", "stream.example"))
+        assertTrue(snapshot.shouldBlock("https://cdn.stream.example/hls/preroll/segment001.ts", "stream.example"))
+    }
 }

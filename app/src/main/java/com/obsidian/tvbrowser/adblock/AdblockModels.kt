@@ -84,6 +84,18 @@ class AdblockSnapshot(
             return AdblockDecision(false)
         }
 
+        // Fast-path clean HLS/DASH media segments so 4K bitrate chunks avoid O(N) pattern scanning
+        if (lowerUrl.isNotEmpty() && isCleanSegmentedMediaChunk(lowerUrl)) {
+            return if (blockedDomains.matchesHost(host)) {
+                AdblockDecision(
+                    blocked = true,
+                    surrogate = AdblockSurrogates.resolveForBlockedUrl(url)
+                )
+            } else {
+                AdblockDecision(false)
+            }
+        }
+
         val normalizedPageHost = pageHost?.lowercase(Locale.US)?.trimEnd('.')
         val isTp = if (conditionalAllowRules.isNotEmpty() || conditionalBlockRules.isNotEmpty()) {
             isThirdParty(host, normalizedPageHost)
@@ -288,6 +300,30 @@ class AdblockSnapshot(
                 lowerUrl.contains("/youtubei/v1/get_watch") ||
                 lowerUrl.contains("/manifest/") ||
                 lowerUrl.contains("/embed/")
+        }
+
+        private fun isCleanSegmentedMediaChunk(lowerUrl: String): Boolean {
+            val path = lowerUrl.substringBefore('?').substringBefore('#')
+            val isSegment = path.endsWith(".ts") ||
+                path.endsWith(".m4s") ||
+                path.endsWith(".cmfv") ||
+                path.endsWith(".cmfa") ||
+                path.endsWith(".m4f") ||
+                path.endsWith(".fmp4")
+            if (!isSegment) return false
+            return !lowerUrl.contains("vast") &&
+                !lowerUrl.contains("vmap") &&
+                !lowerUrl.contains("preroll") &&
+                !lowerUrl.contains("midroll") &&
+                !lowerUrl.contains("advideo") &&
+                !lowerUrl.contains("pagead") &&
+                !lowerUrl.contains("doubleclick") &&
+                !lowerUrl.contains("googlesyndication") &&
+                !lowerUrl.contains("imasdk") &&
+                !lowerUrl.contains("/ads/") &&
+                !lowerUrl.contains("/ad/") &&
+                !lowerUrl.contains("_ad_") &&
+                !lowerUrl.contains("-ad-")
         }
     }
 }

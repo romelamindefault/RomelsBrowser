@@ -60,6 +60,8 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildCosmeticCssScript(".ad-banner,.promo{display:none!important;}"),
             WebViewScripts.buildCosmeticCssScript(""),
             WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT,
+            WebViewScripts.buildHardwareCodecGuardScript(true, true, false, true),
+            WebViewScripts.buildHardwareCodecGuardScript(false, false, false, false),
             WebViewScripts.buildSetAdblockEnabledScript(true),
             WebViewScripts.buildSetAdblockEnabledScript(false),
             WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT,
@@ -106,6 +108,12 @@ class UrlUtilsAndEs5ScriptsTest {
         assertTrue(WebViewScripts.buildWebFullscreenControlScript("seekForward").contains("__romelsVideoControl"))
         assertFalse(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsAutoFs"))
         assertTrue(ScriptletEngine.buildDocumentStartScript(false, false, BrowserViewMode.DESKTOP).contains("__romelsVideoTouchInstalled"))
+        val codecGuard = WebViewScripts.buildHardwareCodecGuardScript(true, true, false, true)
+        assertTrue(codecGuard.contains("isTypeSupported"))
+        assertTrue(codecGuard.contains("canPlayType"))
+        assertTrue(codecGuard.contains("decodingInfo"))
+        assertTrue(codecGuard.contains("av01"))
+        assertTrue(codecGuard.contains("vp09.02"))
     }
 
     @Test

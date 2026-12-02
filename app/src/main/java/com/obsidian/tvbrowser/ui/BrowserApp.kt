@@ -48,6 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import androidx.webkit.ScriptHandler
@@ -58,6 +61,7 @@ import com.obsidian.tvbrowser.adblock.AdblockRepository
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.browser.BrowserWebChromeClient
 import com.obsidian.tvbrowser.browser.BrowserWebViewClient
+import com.obsidian.tvbrowser.browser.MediaCodecHelper
 import com.obsidian.tvbrowser.browser.UrlUtils
 import com.obsidian.tvbrowser.browser.VirtualCursorLayout
 import com.obsidian.tvbrowser.browser.WebVideoHostBridge
@@ -222,6 +226,15 @@ fun BrowserApp(
     latestWebpageBoost = settings.webpageBoostEnabled
     latestViewMode = settings.viewMode
 
+    val hwVideoCaps = remember { MediaCodecHelper.detectHardwareCaps() }
+
+    fun buildCodecGuardJs(enabled: Boolean): String = WebViewScripts.buildHardwareCodecGuardScript(
+        enabled = enabled,
+        blockAv1 = MediaCodecHelper.shouldBlockAv1(hwVideoCaps),
+        blockVp9 = MediaCodecHelper.shouldBlockVp9(hwVideoCaps),
+        blockHdr10Bit = true
+    )
+
     var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
 
     var rootHasFocus by remember { mutableStateOf(false) }
@@ -262,13 +275,18 @@ fun BrowserApp(
         }
     }
 
-    // Keep screen on during fullscreen HTML5 video playback
+    // Keep screen on and hide system bars during fullscreen HTML5 video playback for HW composer overlay
     LaunchedEffect(controller.isAnyVideoFullscreen) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         if (controller.isAnyVideoFullscreen) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            insetsController.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
@@ -277,7 +295,7 @@ fun BrowserApp(
         if (controller.isAnyVideoFullscreen && controller.showFullscreenHud) {
             while (true) {
                 refreshVideoStateNow()
-                delay(500L)
+                delay(1000L)
             }
         }
     }
@@ -315,15 +333,23 @@ fun BrowserApp(
         }
     }
 
-    LaunchedEffect(settings.adblockEnabled, settings.scriptletsEnabled, settings.viewMode) {
+    LaunchedEffect(
+        settings.adblockEnabled,
+        settings.scriptletsEnabled,
+        settings.viewMode,
+        settings.video4kCodecGuardEnabled
+    ) {
+        val codecGuardJs = buildCodecGuardJs(settings.video4kCodecGuardEnabled)
         controller.cursorLayout?.webView?.let { wv ->
             docStartScriptHandler = installDocumentStartScript(
                 webView = wv,
                 adblockEnabled = settings.adblockEnabled,
                 scriptletsEnabled = settings.scriptletsEnabled,
                 viewMode = settings.viewMode,
+                codecGuardScript = codecGuardJs,
                 previousHandler = docStartScriptHandler
             )
+            wv.evaluateJavascript(codecGuardJs, null)
             wv.evaluateJavascript(
                 WebViewScripts.buildSetAdblockEnabledScript(settings.adblockEnabled),
                 null
@@ -499,6 +525,7 @@ fun BrowserApp(
                         adblockEnabled = settings.adblockEnabled,
                         scriptletsEnabled = settings.scriptletsEnabled,
                         viewMode = settings.viewMode,
+                        codecGuardScript = buildCodecGuardJs(settings.video4kCodecGuardEnabled),
                         previousHandler = docStartScriptHandler
                     )
                     controller.cursorLayout = cursorLayout
@@ -651,6 +678,7 @@ fun BrowserApp(
                     updateStatusMessage = updateStatusMessage,
                     onSelectSpeedMode = { settingsRepo.setSpeedMode(it) },
                     onToggleWebpageBoost = { settingsRepo.setWebpageBoostEnabled(it) },
+                    onToggleVideo4kCodecGuard = { settingsRepo.setVideo4kCodecGuardEnabled(it) },
                     onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {
@@ -858,6 +886,9 @@ private fun configureWebView(
             safeBrowsingEnabled = false
         }
     }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+    }
     applyViewModeToWebView(webView, viewMode)
 }
 
@@ -866,6 +897,7 @@ private fun installDocumentStartScript(
     adblockEnabled: Boolean,
     scriptletsEnabled: Boolean,
     viewMode: BrowserViewMode,
+    codecGuardScript: String,
     previousHandler: ScriptHandler?
 ): ScriptHandler? {
     runCatching { previousHandler?.remove() }
@@ -874,7 +906,8 @@ private fun installDocumentStartScript(
             val script = ScriptletEngine.buildDocumentStartScript(
                 adblockEnabled = adblockEnabled,
                 scriptletsEnabled = scriptletsEnabled,
-                viewMode = viewMode
+                viewMode = viewMode,
+                codecGuardScript = codecGuardScript
             )
             WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
         } else {

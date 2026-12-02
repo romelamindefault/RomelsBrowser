@@ -26,13 +26,15 @@ class SettingsRepository(context: Context) {
         val viewMode = BrowserViewMode.fromKey(prefs.getString(KEY_VIEW_MODE, BrowserViewMode.DESKTOP.key))
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
         val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
+        val video4kCodecGuard = prefs.getBoolean(KEY_VIDEO_4K_CODEC_GUARD, true)
         return BrowserSettings(
             speedMode = speed,
             webpageBoostEnabled = webpageBoost,
             searchEngine = searchEngine,
             viewMode = viewMode,
             adblockEnabled = adblockEnabled,
-            scriptletsEnabled = scriptletsEnabled
+            scriptletsEnabled = scriptletsEnabled,
+            video4kCodecGuardEnabled = video4kCodecGuard
         )
     }
 
@@ -70,6 +72,11 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(scriptletsEnabled = enabled)
     }
 
+    fun setVideo4kCodecGuardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VIDEO_4K_CODEC_GUARD, enabled).apply()
+        _settings.value = _settings.value.copy(video4kCodecGuardEnabled = enabled)
+    }
+
     companion object {
         private const val PREFS_NAME = "obsidian_settings"
         private const val KEY_SPEED_MODE = "speed_mode"
@@ -78,5 +85,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_VIEW_MODE = "browser_view_mode"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
         private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
+        private const val KEY_VIDEO_4K_CODEC_GUARD = "video_4k_codec_guard"
     }
 }
