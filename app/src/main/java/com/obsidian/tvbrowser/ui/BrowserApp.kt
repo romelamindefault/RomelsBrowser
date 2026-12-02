@@ -69,16 +69,19 @@ import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
+import com.obsidian.tvbrowser.ui.components.FullscreenVideoState
 import com.obsidian.tvbrowser.ui.components.HomeScreen
 import com.obsidian.tvbrowser.ui.components.QrImportDialog
 import com.obsidian.tvbrowser.ui.components.SettingsDialog
 import com.obsidian.tvbrowser.ui.components.WebFullscreenHud
+import com.obsidian.tvbrowser.ui.components.parseFullscreenVideoState
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
 import com.obsidian.tvbrowser.ui.theme.ObsidianIcons
 import com.obsidian.tvbrowser.ui.theme.ObsidianTheme
 import com.obsidian.tvbrowser.ui.theme.speedEnter
 import com.obsidian.tvbrowser.ui.theme.speedExit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -97,9 +100,12 @@ class BrowserController {
     var isVideoFullscreen by mutableStateOf(false)
     var isTheaterFullscreen by mutableStateOf(false)
     var showFullscreenHud by mutableStateOf(false)
+    var showQualityPicker by mutableStateOf(false)
+    var fullscreenMouseMode by mutableStateOf(false)
     var fullscreenHudTick by mutableIntStateOf(0)
     var fullscreenToast by mutableStateOf<String?>(null)
     var fullscreenToastTick by mutableIntStateOf(0)
+    var videoState by mutableStateOf(FullscreenVideoState())
 
     val isAnyVideoFullscreen: Boolean
         get() = isVideoFullscreen || isTheaterFullscreen
@@ -121,6 +127,10 @@ class BrowserController {
         isVideoFullscreen = false
         isTheaterFullscreen = false
         showFullscreenHud = false
+        showQualityPicker = false
+        fullscreenMouseMode = false
+        videoState = FullscreenVideoState()
+        cursorLayout?.isExplicitMouseMode = false
     }
 
     fun closeTopModal(): Boolean {
@@ -238,6 +248,20 @@ fun BrowserApp(
         }
     }
 
+    fun refreshVideoStateNow() {
+        val wv = controller.cursorLayout?.webView ?: return
+        wv.evaluateJavascript(WebViewScripts.QUERY_VIDEO_STATE_SCRIPT) { raw ->
+            val parsed = parseFullscreenVideoState(raw)
+            if (parsed.hasVideo) {
+                controller.videoState = if (parsed.title.isBlank() && currentTitle.isNotBlank()) {
+                    parsed.copy(title = currentTitle)
+                } else {
+                    parsed
+                }
+            }
+        }
+    }
+
     // Keep screen on during fullscreen HTML5 video playback
     LaunchedEffect(controller.isAnyVideoFullscreen) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
@@ -245,6 +269,16 @@ fun BrowserApp(
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Poll live video telemetry (time, duration, buffered, quality, captions, speed) while HUD is open
+    LaunchedEffect(controller.isAnyVideoFullscreen, controller.showFullscreenHud) {
+        if (controller.isAnyVideoFullscreen && controller.showFullscreenHud) {
+            while (true) {
+                refreshVideoStateNow()
+                delay(500L)
+            }
         }
     }
 
@@ -389,6 +423,8 @@ fun BrowserApp(
                             controller.isTheaterFullscreen = expanded
                             if (!expanded) {
                                 controller.showFullscreenHud = false
+                                controller.showQualityPicker = false
+                                controller.fullscreenMouseMode = false
                             }
                         },
                         onExitVideoFullscreenCallback = {
@@ -396,6 +432,11 @@ fun BrowserApp(
                         },
                         onVideoPlaybackStateChangedCallback = { paused ->
                             controller.cursorLayout?.isFullscreenVideoPaused = paused
+                            controller.videoState = controller.videoState.copy(isPaused = paused)
+                            if (controller.isAnyVideoFullscreen && paused && !controller.fullscreenMouseMode) {
+                                controller.showFullscreenHud = true
+                                controller.fullscreenHudTick++
+                            }
                         }
                     )
 
@@ -412,6 +453,8 @@ fun BrowserApp(
                             isLoading = true
                             controller.isTheaterFullscreen = false
                             controller.showFullscreenHud = false
+                            controller.showQualityPicker = false
+                            controller.fullscreenMouseMode = false
                         },
                         onPageFinishedCallback = { url, title, back, fwd ->
                             currentUrl = url
@@ -438,6 +481,8 @@ fun BrowserApp(
                             controller.isVideoFullscreen = full
                             if (!full) {
                                 controller.showFullscreenHud = false
+                                controller.showQualityPicker = false
+                                controller.fullscreenMouseMode = false
                             }
                         }
                     )
@@ -693,25 +738,54 @@ fun BrowserApp(
                 )
             }
 
-            // Optional MENU quick-control bar & toast pill for fullscreen HTML5 video
+            // AnantPlay-style Fullscreen TV Overlay + center toast pill
             if (controller.isAnyVideoFullscreen) {
                 WebFullscreenHud(
                     isMenuOpen = controller.showFullscreenHud,
+                    showQualityPicker = controller.showQualityPicker,
                     interactionTick = controller.fullscreenHudTick,
+                    videoState = controller.videoState,
                     externalToast = controller.fullscreenToast,
                     externalToastTick = controller.fullscreenToastTick,
                     onBumpMenu = { controller.fullscreenHudTick++ },
-                    onAction = { action ->
+                    onDismissHud = {
+                        controller.showQualityPicker = false
+                        controller.showFullscreenHud = false
+                    },
+                    onOpenQualityPicker = { controller.showQualityPicker = true },
+                    onCloseQualityPicker = { controller.showQualityPicker = false },
+                    onAction = { action, arg ->
                         controller.cursorLayout?.webView?.evaluateJavascript(
-                            WebViewScripts.buildWebFullscreenControlScript(action),
+                            WebViewScripts.buildWebFullscreenControlScript(action, arg),
                             null
                         )
+                        scope.launch {
+                            delay(180L)
+                            refreshVideoStateNow()
+                        }
+                    },
+                    onSeekTo = { targetSec ->
+                        controller.cursorLayout?.webView?.evaluateJavascript(
+                            WebViewScripts.buildWebFullscreenControlScript("seekTo", targetSec.toString()),
+                            null
+                        )
+                        scope.launch {
+                            delay(180L)
+                            refreshVideoStateNow()
+                        }
                     },
                     onSkipAd = {
                         controller.cursorLayout?.webView?.evaluateJavascript(
                             WebViewScripts.SKIP_AD_NOW_SCRIPT,
                             null
                         )
+                    },
+                    onSwitchToMouse = {
+                        controller.showQualityPicker = false
+                        controller.showFullscreenHud = false
+                        controller.fullscreenMouseMode = true
+                        controller.cursorLayout?.activateMouseModeInFullscreen()
+                        controller.showFullscreenToast("Mouse mode · Press Menu for TV controls")
                     },
                     onExitFullscreen = { controller.exitVideoFullscreen() }
                 )

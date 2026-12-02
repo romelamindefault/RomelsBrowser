@@ -48,8 +48,14 @@ class AdblockRuleBuilder {
                 }
                 return
             }
-            if (selector.isEmpty() || selector.startsWith("+js(") || selector.startsWith("-abp-")) return
+            if (selector.isEmpty() || selector.startsWith("+js(") || selector.startsWith("-abp-") || selector.startsWith("^")) return
             if (selector.length > 240) return
+            val lowerSel = selector.lowercase(Locale.US)
+            if (lowerSel in UNSAFE_ROOT_SELECTORS ||
+                UNSUPPORTED_COSMETIC_TOKENS.any { lowerSel.contains(it) }
+            ) {
+                return
+            }
 
             val domainPart = line.substring(0, cosmeticIdx).trim()
             if (domainPart.isEmpty()) {
@@ -132,16 +138,23 @@ class AdblockRuleBuilder {
                     val opt = rawOpt.trim()
                     if (opt.isEmpty()) continue
                     when {
-                        opt == "popup" || opt == "popunder" || opt == "document" ||
-                            opt == "generichide" || opt == "elemhide" || opt == "badfilter" ||
-                            opt.startsWith("csp=") || opt.startsWith("removeparam=") -> return
+                        opt == "popup" || opt == "popunder" || opt == "document" || opt == "doc" ||
+                            opt == "generichide" || opt == "ghide" || opt == "elemhide" || opt == "ehide" ||
+                            opt == "specifichide" || opt == "shide" || opt == "badfilter" || opt == "all" ||
+                            opt == "cname" || opt == "strict3p" || opt == "strict1p" ||
+                            opt == "inline-script" || opt == "inline-font" || opt == "webrtc" ||
+                            opt == "websocket" || opt == "ping" || opt == "beacon" || opt == "media" ||
+                            opt.startsWith("csp=") || opt.startsWith("removeparam=") ||
+                            opt.startsWith("replace=") || opt.startsWith("uritransform=") ||
+                            opt.startsWith("header=") || opt.startsWith("responseheader=") ||
+                            opt.startsWith("permissions=") || opt.startsWith("redirect-rule=") ||
+                            opt.startsWith("method=") || opt.startsWith("to=") ||
+                            opt.startsWith("from=") || opt.startsWith("denyallow=") ||
+                            opt.startsWith("ipaddress=") -> return
                         opt == "third-party" || opt == "3p" -> thirdPartyOnly = true
                         opt == "~third-party" || opt == "~3p" || opt == "1p" || opt == "first-party" -> firstPartyOnly = true
                         opt.startsWith("redirect=") -> {
                             redirectName = opt.substring("redirect=".length).trim().ifEmpty { null }
-                        }
-                        opt.startsWith("redirect-rule=") -> {
-                            redirectName = opt.substring("redirect-rule=".length).trim().ifEmpty { null }
                         }
                         opt.startsWith("domain=") -> {
                             sawDomainOption = true
@@ -379,6 +392,35 @@ class AdblockRuleBuilder {
             "ip6-allnodes",
             "ip6-allrouters",
             "0.0.0.0"
+        )
+
+        private val UNSUPPORTED_COSMETIC_TOKENS = listOf(
+            ":style(",
+            ":has-text(",
+            ":matches-path(",
+            ":matches-css(",
+            ":xpath(",
+            ":upward(",
+            ":remove(",
+            ":remove-attr(",
+            ":remove-class(",
+            ":watch-attr(",
+            ":min-text-length(",
+            ":others(",
+            ":-abp-",
+            "{",
+            "}"
+        )
+
+        private val UNSAFE_ROOT_SELECTORS = setOf(
+            "html",
+            "body",
+            "video",
+            "ytd-app",
+            "ytd-watch-flexy",
+            "#movie_player",
+            "#player",
+            "#page-manager"
         )
 
         fun isValidDomain(candidate: String): Boolean {

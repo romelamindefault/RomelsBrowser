@@ -65,7 +65,12 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT,
             WebViewScripts.buildCanScrollUpAtPointScript(0.5f, 0.2f),
             WebViewScripts.buildRevealVideoControlsScript(0.5f, 0.5f),
+            WebViewScripts.QUERY_VIDEO_STATE_SCRIPT,
             WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
+            WebViewScripts.buildWebFullscreenControlScript("seekTo", "45"),
+            WebViewScripts.buildWebFullscreenControlScript("setQuality", "hd2160"),
+            WebViewScripts.buildWebFullscreenControlScript("cycleAspect"),
+            WebViewScripts.buildWebFullscreenControlScript("toggleCaptions"),
             WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT,
             WebViewScripts.AD_SKIP_HELPER_SCRIPT,
             WebViewScripts.SKIP_AD_NOW_SCRIPT,
@@ -148,8 +153,19 @@ class UrlUtilsAndEs5ScriptsTest {
         assertTrue(ytBundle.contains("adPlacements"))
         assertTrue(ytBundle.contains("playerAds"))
         assertTrue(ytBundle.contains("ytInitialPlayerResponse"))
+        assertFalse(ytBundle.contains("adInit"))
+        assertFalse(ytBundle.contains("adblockDetected"))
         assertFalse(ytBundle.contains("delete node.streamingData"))
         assertFalse(genericBundle.contains("ytInitialPlayerResponse"))
+
+        val safeYt = ScriptletEngine.buildScriptletBundle(
+            "www.youtube.com",
+            listOf(
+                ScriptletRule("abort-current-inline-script", listOf("ytInitialData")),
+                ScriptletRule("json-prune", listOf("adPlacements"))
+            )
+        )
+        assertFalse(safeYt.contains("ReferenceError"))
     }
 
     @Test

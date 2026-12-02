@@ -88,8 +88,15 @@ class MainActivity : ComponentActivity() {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU -> {
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                        controller.showFullscreenHud = !controller.showFullscreenHud
-                        if (controller.showFullscreenHud) controller.fullscreenHudTick++
+                        if (controller.showFullscreenHud) {
+                            controller.showQualityPicker = false
+                            controller.showFullscreenHud = false
+                        } else {
+                            controller.fullscreenMouseMode = false
+                            controller.cursorLayout?.isExplicitMouseMode = false
+                            controller.showFullscreenHud = true
+                            controller.fullscreenHudTick++
+                        }
                     }
                     return true
                 }
@@ -97,10 +104,10 @@ class MainActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_BACK -> {
                     if (event.action == KeyEvent.ACTION_DOWN) return true
                     if (event.action == KeyEvent.ACTION_UP) {
-                        if (controller.showFullscreenHud) {
-                            controller.showFullscreenHud = false
-                        } else {
-                            controller.exitVideoFullscreen()
+                        when {
+                            controller.showQualityPicker -> controller.showQualityPicker = false
+                            controller.showFullscreenHud -> controller.showFullscreenHud = false
+                            else -> controller.exitVideoFullscreen()
                         }
                         return true
                     }
@@ -147,6 +154,16 @@ class MainActivity : ComponentActivity() {
                     controller.fullscreenHudTick++
                 }
                 return super.dispatchKeyEvent(event)
+            }
+
+            if ((event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) &&
+                !controller.fullscreenMouseMode
+            ) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    controller.showFullscreenHud = true
+                    controller.fullscreenHudTick++
+                }
+                return true
             }
 
             if ((event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) &&

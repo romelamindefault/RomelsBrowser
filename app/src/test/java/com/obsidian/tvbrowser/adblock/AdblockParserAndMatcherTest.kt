@@ -242,4 +242,41 @@ class AdblockParserAndMatcherTest {
         assertTrue(scriptlets.any { it.name == "no-setTimeout-if" && it.args == listOf("adBlockCheck", "500") })
         assertTrue(scriptlets.any { it.name == "abort-current-inline-script" && it.args == listOf("adInit", "promoToken") })
     }
+
+    @Test
+    fun youtubeCoreEndpoints_neverBlockedByTransformOrBroadRules_whileAdsRemainBlocked() {
+        val rules = """
+            youtube.com##ytd-app
+            youtube.com###player:style(opacity:1 !important)
+            youtube.com##^script:has-text(ytInitialPlayerResponse)
+            ||youtube.com/watch${'$'}uritransform=/v=x/v=y/
+            ||youtube.com/youtubei/v1/player${'$'}replace=/adPlacements//
+            ||youtube.com/s/player/${'$'}header=content-type:application/javascript
+            ||youtube.com/${'$'}redirect-rule=noopjs
+            ||googlevideo.com/videoplayback^${'$'}denyallow=example.com
+            ||youtube.com/pagead/
+            ||youtube.com/api/stats/ads^
+            ||doubleclick.net^
+        """.trimIndent()
+
+        val snapshot = AdblockRuleBuilder().parseText(rules).build()
+
+        // Core watch, player, SPA API, and video chunks must never be blocked
+        assertFalse(snapshot.shouldBlock("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "www.youtube.com"))
+        assertFalse(snapshot.shouldBlock("https://www.youtube.com/youtubei/v1/player?key=abc", "www.youtube.com"))
+        assertFalse(snapshot.shouldBlock("https://www.youtube.com/youtubei/v1/next?key=abc", "www.youtube.com"))
+        assertFalse(snapshot.shouldBlock("https://www.youtube.com/s/player/123456/player_ias.vflset/en_US/base.js", "www.youtube.com"))
+        assertFalse(snapshot.shouldBlock("https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback?id=1", "www.youtube.com"))
+
+        // Cosmetic CSS must not hide ytd-app or contain invalid :style/{} syntax
+        val ytCss = snapshot.getCosmeticCss("www.youtube.com")
+        assertFalse(ytCss.contains("ytd-app"))
+        assertFalse(ytCss.contains(":style("))
+        assertFalse(ytCss.contains("^script:"))
+
+        // Real ad endpoints stay blocked
+        assertTrue(snapshot.shouldBlock("https://www.youtube.com/pagead/lvz?a=1", "www.youtube.com"))
+        assertTrue(snapshot.shouldBlock("https://www.youtube.com/api/stats/ads?v=1", "www.youtube.com"))
+        assertTrue(snapshot.shouldBlock("https://googleads.g.doubleclick.net/pagead/view", "www.youtube.com"))
+    }
 }

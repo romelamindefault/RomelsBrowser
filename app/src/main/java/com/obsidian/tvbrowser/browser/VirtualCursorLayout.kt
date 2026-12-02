@@ -61,6 +61,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         get() = fullscreenHost.visibility == View.VISIBLE || isTheaterFullscreen || isNativeVideoFullscreen
 
     private var fullscreenCursorActive: Boolean = false
+    var isExplicitMouseMode: Boolean = false
 
     var isFullscreenVideoPaused: Boolean = false
         set(value) {
@@ -75,7 +76,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
                         }
                         scheduleAutoHideCursor()
                     } else {
-                        if (!isMoving) {
+                        if (!isMoving && !isExplicitMouseMode) {
                             fullscreenCursorActive = false
                         }
                         scheduleAutoHideCursor()
@@ -87,18 +88,29 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     private fun onFullscreenModeChanged(wasFullscreen: Boolean) {
         val nowFullscreen = isInFullscreenMode
         if (!wasFullscreen && nowFullscreen) {
+            isExplicitMouseMode = false
             fullscreenCursorActive = false
             isFullscreenVideoPaused = false
             scheduleAutoHideCursor()
         } else if (wasFullscreen && !nowFullscreen) {
+            isExplicitMouseMode = false
             fullscreenCursorActive = false
             isFullscreenVideoPaused = false
             cancelAutoHideCursor()
         }
     }
 
+    fun activateMouseModeInFullscreen() {
+        isExplicitMouseMode = true
+        fullscreenCursorActive = true
+        cursorAutoHidden = false
+        invalidate()
+        notifyFullscreenCursorActivity(cursorX, cursorY, force = true)
+        scheduleAutoHideCursor()
+    }
+
     fun shouldSeekWithDpadHorizontal(): Boolean =
-        isInFullscreenMode && !fullscreenCursorActive && !isFullscreenVideoPaused
+        isInFullscreenMode && !isExplicitMouseMode && !fullscreenCursorActive && !isFullscreenVideoPaused
 
     var onTopEdgeSummon: (() -> Unit)? = null
 
@@ -115,7 +127,9 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     private val autoHideCursorRunnable = Runnable {
         if (cursorEnabled && isInFullscreenMode) {
             cursorAutoHidden = true
-            fullscreenCursorActive = false
+            if (!isExplicitMouseMode) {
+                fullscreenCursorActive = false
+            }
             invalidate()
         }
     }

@@ -33,11 +33,16 @@ object ScriptletEngine {
         val sb = StringBuilder(4096)
         sb.append("(function(){try{")
         appendCoreBootScript(sb)
-        if (isYouTubeHost(pageHost)) {
+        val isYt = isYouTubeHost(pageHost)
+        if (isYt) {
             appendYouTubeAdScriptlet(sb)
         }
         for (i in customRules.indices) {
-            appendCustomRule(sb, customRules[i])
+            val rule = customRules[i]
+            if (isYt && rule.name != "json-prune") {
+                continue
+            }
+            appendCustomRule(sb, rule)
         }
         sb.append("}catch(e){}})();")
         return sb.toString()
@@ -416,7 +421,7 @@ object ScriptletEngine {
 
             "no-fetch-if" -> {
                 val needle = rule.args.getOrNull(0)?.trim().orEmpty().trim('/').lowercase(Locale.US)
-                if (needle.isEmpty()) return
+                if (needle.isEmpty() || isUnsupportedFetchXhrNeedle(needle)) return
                 val escapedNeedle = WebViewScripts.escapeForJsSingleQuotedString(needle)
                 sb.append(
                     "if(!window.__obsAppliedRules['$escapedKey']){" +
@@ -442,7 +447,7 @@ object ScriptletEngine {
 
             "no-xhr-if" -> {
                 val needle = rule.args.getOrNull(0)?.trim().orEmpty().trim('/').lowercase(Locale.US)
-                if (needle.isEmpty()) return
+                if (needle.isEmpty() || isUnsupportedFetchXhrNeedle(needle)) return
                 val escapedNeedle = WebViewScripts.escapeForJsSingleQuotedString(needle)
                 sb.append(
                     "if(!window.__obsAppliedRules['$escapedKey']){" +
@@ -550,6 +555,12 @@ object ScriptletEngine {
             }
         }
     }
+
+    private fun isUnsupportedFetchXhrNeedle(needle: String): Boolean =
+        needle.contains("url:") ||
+            needle.contains("propstomatch") ||
+            needle.contains("method:") ||
+            needle.indexOfAny(charArrayOf('|', '(', ')', '[', ']', '^', '$', '\\')) >= 0
 
     private fun resolveSetConstantValueExpr(valueSpec: String): String {
         return when (valueSpec) {

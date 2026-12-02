@@ -72,8 +72,13 @@ class AdblockSnapshot(
         val needLowerUrl = allowedPatterns.isNotEmpty() ||
             blockedPatterns.isNotEmpty() ||
             conditionalAllowRules.isNotEmpty() ||
-            conditionalBlockRules.isNotEmpty()
+            conditionalBlockRules.isNotEmpty() ||
+            isYouTubeRelatedHost(host)
         val lowerUrl = if (needLowerUrl) url.lowercase(Locale.US) else ""
+
+        if (isProtectedYouTubeCoreUrl(host, lowerUrl)) {
+            return AdblockDecision(false)
+        }
 
         if (allowedPatterns.isNotEmpty() && matchesPatternList(lowerUrl, allowedPatterns)) {
             return AdblockDecision(false)
@@ -241,6 +246,48 @@ class AdblockSnapshot(
             } else {
                 "$sld.${parts[parts.size - 1]}"
             }
+        }
+
+        private fun isYouTubeRelatedHost(host: String): Boolean =
+            host == "youtube.com" || host.endsWith(".youtube.com") ||
+                host == "youtu.be" ||
+                host == "googlevideo.com" || host.endsWith(".googlevideo.com") ||
+                host == "ytimg.com" || host.endsWith(".ytimg.com") ||
+                host == "ggpht.com" || host.endsWith(".ggpht.com")
+
+        private fun isProtectedYouTubeCoreUrl(host: String, lowerUrl: String): Boolean {
+            if (host == "googlevideo.com" || host.endsWith(".googlevideo.com") ||
+                host == "ytimg.com" || host.endsWith(".ytimg.com") ||
+                host == "ggpht.com" || host.endsWith(".ggpht.com")
+            ) {
+                return true
+            }
+            if (host != "youtube.com" && !host.endsWith(".youtube.com") && host != "youtu.be") {
+                return false
+            }
+            if (lowerUrl.contains("/pagead/") ||
+                lowerUrl.contains("/api/stats/ads") ||
+                lowerUrl.contains("/ptracking") ||
+                lowerUrl.contains("/get_midroll_info") ||
+                lowerUrl.contains("ad_break=") ||
+                lowerUrl.contains("vad_type=")
+            ) {
+                return false
+            }
+            return lowerUrl.contains("/watch") ||
+                lowerUrl.contains("/s/player/") ||
+                lowerUrl.contains("/s/desktop/") ||
+                lowerUrl.contains("/s/mobile/") ||
+                lowerUrl.contains("/s/tv/") ||
+                lowerUrl.contains("/youtubei/v1/player") ||
+                lowerUrl.contains("/youtubei/v1/next") ||
+                lowerUrl.contains("/youtubei/v1/browse") ||
+                lowerUrl.contains("/youtubei/v1/search") ||
+                lowerUrl.contains("/youtubei/v1/guide") ||
+                lowerUrl.contains("/youtubei/v1/reel") ||
+                lowerUrl.contains("/youtubei/v1/get_watch") ||
+                lowerUrl.contains("/manifest/") ||
+                lowerUrl.contains("/embed/")
         }
     }
 }
