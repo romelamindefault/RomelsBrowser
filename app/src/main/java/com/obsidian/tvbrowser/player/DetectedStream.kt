@@ -16,6 +16,14 @@ data class ExternalSubtitleTrack(
     val headers: Map<String, String> = emptyMap()
 )
 
+data class ExternalQualitySource(
+    val url: String,
+    val label: String,
+    val height: Int = 0,
+    val mimeType: String? = null,
+    val headers: Map<String, String> = emptyMap()
+)
+
 data class WebServerOption(
     val id: String,
     val label: String,

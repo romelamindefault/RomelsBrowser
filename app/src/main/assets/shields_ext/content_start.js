@@ -4,6 +4,75 @@
   let adblockEnabled = true;
   const frameTag = Math.random().toString(36).slice(2, 7);
 
+  function isExcludedYouTubeHost() {
+    const h = (window.location && window.location.hostname ? window.location.hostname : "").toLowerCase();
+    return h === "youtube.com" || h.endsWith(".youtube.com") || h === "youtu.be" || h === "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com");
+  }
+
+  function installYouTube4kCapabilityHint() {
+    if (!isExcludedYouTubeHost() || window !== window.top) return;
+    if (window.__obsYt4kHintInstalled) return;
+    window.__obsYt4kHintInstalled = true;
+    try {
+      const pageWin = window.wrappedJSObject;
+      if (!pageWin) return;
+
+      // Ensure Android TV viewport dp doesn't hide 1440p/2160p on YouTube desktop player
+      try {
+        const scr = pageWin.screen;
+        if (scr && typeof scr.width === "number" && (scr.width < 3840 || scr.height < 2160)) {
+          const defScreenProp = (name, val) => {
+            try {
+              const getter = typeof exportFunction === "function"
+                ? exportFunction(() => val, pageWin)
+                : () => val;
+              Object.defineProperty(scr, name, {
+                configurable: true,
+                enumerable: true,
+                get: getter
+              });
+            } catch (_) {}
+          };
+          defScreenProp("width", 3840);
+          defScreenProp("height", 2160);
+          defScreenProp("availWidth", 3840);
+          defScreenProp("availHeight", 2160);
+        }
+      } catch (_) {}
+
+      // Hint smooth 4K decoding capability when MediaSource supports the codec
+      try {
+        const nav = pageWin.navigator;
+        const mc = nav && nav.mediaCapabilities;
+        const origDecodingInfo = mc && typeof mc.decodingInfo === "function"
+          ? mc.decodingInfo.bind(mc)
+          : null;
+        if (mc && origDecodingInfo && typeof exportFunction === "function") {
+          const wrappedDecodingInfo = exportFunction(function (cfg) {
+            try {
+              const video = cfg && cfg.video;
+              const ct = video && typeof video.contentType === "string" ? video.contentType : "";
+              const w = video && typeof video.width === "number" ? video.width : 0;
+              if (w >= 2560 && ct && pageWin.MediaSource && typeof pageWin.MediaSource.isTypeSupported === "function" && pageWin.MediaSource.isTypeSupported(ct)) {
+                const ok = typeof cloneInto === "function"
+                  ? cloneInto({ supported: true, smooth: true, powerEfficient: true }, pageWin)
+                  : { supported: true, smooth: true, powerEfficient: true };
+                return pageWin.Promise.resolve(ok);
+              }
+            } catch (_) {}
+            return origDecodingInfo(cfg);
+          }, pageWin);
+          Object.defineProperty(mc, "decodingInfo", {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value: wrappedDecodingInfo
+          });
+        }
+      } catch (_) {}
+    } catch (_) {}
+  }
+
   function upsertStyle(id, cssText) {
     try {
       const existing = document.getElementById(id);
@@ -83,15 +152,26 @@
     }
   }
 
-  function isExcludedYouTubeHost() {
-    const h = (window.location && window.location.hostname ? window.location.hostname : "").toLowerCase();
-    return h === "youtube.com" || h.endsWith(".youtube.com") || h === "youtu.be" || h === "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com");
+  function parseHeightFromText(raw) {
+    if (!raw) return 0;
+    const s = String(raw).toLowerCase();
+    const m = s.match(/(?:^|[^0-9])(2160|1440|1080|720|480|360|240)p?(?:[^0-9]|$)/);
+    if (m && m[1]) {
+      const n = parseInt(m[1], 10);
+      if (!isNaN(n)) return n;
+    }
+    if (s.indexOf("4k") >= 0 || s.indexOf("uhd") >= 0) return 2160;
+    if (s.indexOf("2k") >= 0 || s.indexOf("qhd") >= 0) return 1440;
+    if (s.indexOf("fhd") >= 0) return 1080;
+    return 0;
   }
 
   function scanAndReportPageControls() {
     if (isExcludedYouTubeHost()) return;
     try {
-      // 1. Collect subtitle <track> elements in DOM
+      const pageWin = window.wrappedJSObject || window;
+
+      // 1. Collect original player subtitle <track> elements + JWPlayer captions
       const tracks = [];
       const seenSubUrls = new Set();
       const trackEls = document.querySelectorAll("track[src]");
@@ -109,10 +189,9 @@
         });
       }
 
-      // Check JWPlayer captions API if exposed in page context
       try {
-        if (typeof window.jwplayer === "function") {
-          const jw = window.jwplayer();
+        if (pageWin && typeof pageWin.jwplayer === "function") {
+          const jw = pageWin.jwplayer();
           if (jw && typeof jw.getCaptionsList === "function") {
             const list = jw.getCaptionsList() || [];
             for (let i = 0; i < list.length; i++) {
@@ -140,39 +219,102 @@
         }).catch(() => {});
       }
 
-      // 2. Scan Server / Source selector buttons and Episode Prev/Next controls
-      const servers = [];
-      const seenLabels = new Set();
-      let srvCounter = 0;
+      // 2. Collect original player quality sources (<video><source> and JWPlayer playlist sources)
+      const qSources = [];
+      const seenQUrls = new Set();
+      const videos = document.querySelectorAll("video");
+      for (let vi = 0; vi < videos.length; vi++) {
+        const srcEls = videos[vi].querySelectorAll("source[src]");
+        for (let si = 0; si < srcEls.length; si++) {
+          const se = srcEls[si];
+          const absUrl = resolveAbsoluteUrl(se.getAttribute("src") || se.src);
+          if (!absUrl || !absUrl.startsWith("http") || seenQUrls.has(absUrl)) continue;
+          seenQUrls.add(absUrl);
+          const rawLabel = (
+            se.getAttribute("label") ||
+            se.getAttribute("size") ||
+            se.getAttribute("res") ||
+            se.getAttribute("data-quality") ||
+            se.getAttribute("title") ||
+            ""
+          ).trim();
+          const h = parseHeightFromText(rawLabel) || parseHeightFromText(absUrl);
+          qSources.push({
+            url: absUrl,
+            label: rawLabel || (h >= 2160 ? "2160p 4K" : h > 0 ? h + "p" : ""),
+            height: h
+          });
+        }
+      }
 
+      try {
+        if (pageWin && typeof pageWin.jwplayer === "function") {
+          const jw = pageWin.jwplayer();
+          const item = jw && typeof jw.getPlaylistItem === "function" ? jw.getPlaylistItem() : null;
+          const jwSources = (item && Array.isArray(item.sources)) ? item.sources : [];
+          for (let i = 0; i < jwSources.length; i++) {
+            const s = jwSources[i];
+            const absUrl = resolveAbsoluteUrl(s && s.file ? s.file : "");
+            if (!absUrl || !absUrl.startsWith("http") || seenQUrls.has(absUrl)) continue;
+            seenQUrls.add(absUrl);
+            const rawLabel = String((s && s.label) || "").trim();
+            const h = parseHeightFromText(rawLabel) || parseHeightFromText(absUrl);
+            qSources.push({
+              url: absUrl,
+              label: rawLabel || (h >= 2160 ? "2160p 4K" : h > 0 ? h + "p" : ""),
+              height: h
+            });
+          }
+        }
+      } catch (_) {}
+
+      if (qSources.length >= 2) {
+        browser.runtime.sendMessage({
+          type: "pageQualitySourcesDetected",
+          sources: qSources,
+          pageUrl: window.location.href
+        }).catch(() => {});
+      }
+
+      // 3. Strict Server / Source switcher scan (only explicit server-list groups with 2..16 items)
       const ignoreWords = ["login", "sign in", "register", "comment", "share", "facebook", "twitter", "discord", "telegram", "home", "search", "privacy", "dmca"];
       const serverContainerSel = [
-        "[class*='server']", "[id*='server']",
-        "[class*='source']", "[id*='source']",
-        "[class*='mirror']", "[id*='mirror']",
-        "[class*='provider']", "[id*='provider']",
-        "[class*='player-list']", "[class*='stream']"
+        "[class*='server-list']", "[class*='servers-list']", "[class*='server_list']",
+        "[class*='player-servers']", "[class*='watch-servers']", "[class*='ep-servers']",
+        "[id*='server-list']", "[id*='servers']",
+        "select[name*='server' i]", "select[id*='server' i]", "select[class*='server' i]"
       ].join(",");
 
       const candidates = [];
       const containers = document.querySelectorAll(serverContainerSel);
       for (let i = 0; i < containers.length; i++) {
         const box = containers[i];
-        if (!box || (box.closest && box.closest("nav, header, footer"))) continue;
-        const inner = box.querySelectorAll("button, a, li, [role='button'], option");
-        for (let j = 0; j < inner.length; j++) {
-          candidates.push(inner[j]);
+        if (!box || (box.closest && box.closest("nav, header, footer, aside"))) continue;
+        if (box.tagName === "SELECT") {
+          const opts = box.querySelectorAll("option");
+          for (let j = 0; j < opts.length; j++) candidates.push(opts[j]);
+        } else {
+          const inner = box.querySelectorAll("button, a, [role='button'], li");
+          for (let j = 0; j < inner.length; j++) candidates.push(inner[j]);
         }
       }
 
-      const attrCandidates = document.querySelectorAll("[data-server], [data-sv], [data-embed], [data-source], [data-link-id], [data-server-id]");
+      const attrCandidates = document.querySelectorAll("[data-server], [data-server-id], [data-sv]");
       for (let i = 0; i < attrCandidates.length; i++) {
         candidates.push(attrCandidates[i]);
       }
 
-      for (let i = 0; i < candidates.length && servers.length < 20; i++) {
+      const groups = new Map();
+      const seenElements = new Set();
+      let srvCounter = 0;
+
+      for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i];
-        if (!el || (el.closest && el.closest("header, footer"))) continue;
+        if (!el || seenElements.has(el)) continue;
+        seenElements.add(el);
+        if (el.closest && el.closest("nav, header, footer, aside")) continue;
+        if (el.querySelector && el.querySelector("img")) continue;
+
         const text = (el.textContent || el.getAttribute("title") || el.getAttribute("data-server") || "").replace(/\s+/g, " ").trim();
         if (!text || text.length < 1 || text.length > 32) continue;
         const lowerText = text.toLowerCase();
@@ -183,27 +325,45 @@
             break;
           }
         }
-        if (bad || seenLabels.has(lowerText)) continue;
-        seenLabels.add(lowerText);
+        if (bad) continue;
 
-        let srvId = el.getAttribute("data-obs-srv-id");
-        if (!srvId) {
-          srvId = frameTag + "_srv_" + srvCounter++;
-          el.setAttribute("data-obs-srv-id", srvId);
-        }
-        const cls = (el.className && typeof el.className === "string" ? el.className : "").toLowerCase();
-        const isActive =
-          cls.indexOf("active") >= 0 ||
-          cls.indexOf("selected") >= 0 ||
-          cls.indexOf("current") >= 0 ||
-          el.getAttribute("aria-selected") === "true" ||
-          el.getAttribute("aria-pressed") === "true" ||
-          (el.tagName === "OPTION" && !!el.selected);
-
-        servers.push({ id: srvId, label: text, isActive: isActive });
+        const groupKey = el.tagName === "OPTION" && el.closest ? (el.closest("select") || el.parentElement) : el.parentElement;
+        if (!groupKey) continue;
+        if (!groups.has(groupKey)) groups.set(groupKey, []);
+        groups.get(groupKey).push({ el: el, text: text, lower: lowerText });
       }
 
-      // 3. Scan Prev / Next Episode controls
+      let servers = [];
+      for (const [, items] of groups) {
+        if (items.length < 2 || items.length > 16) continue;
+        const deduped = [];
+        const seenLabels = new Set();
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (seenLabels.has(item.lower)) continue;
+          seenLabels.add(item.lower);
+          let srvId = item.el.getAttribute("data-obs-srv-id");
+          if (!srvId) {
+            srvId = frameTag + "_srv_" + srvCounter++;
+            item.el.setAttribute("data-obs-srv-id", srvId);
+          }
+          const cls = (item.el.className && typeof item.el.className === "string" ? item.el.className : "").toLowerCase();
+          const isActive =
+            cls.indexOf("active") >= 0 ||
+            cls.indexOf("selected") >= 0 ||
+            cls.indexOf("current") >= 0 ||
+            item.el.getAttribute("aria-selected") === "true" ||
+            item.el.getAttribute("aria-pressed") === "true" ||
+            (item.el.tagName === "OPTION" && !!item.el.selected);
+          deduped.push({ id: srvId, label: item.text, isActive: isActive });
+        }
+        if (deduped.length >= 2) {
+          servers = deduped;
+          break;
+        }
+      }
+
+      // 4. Scan Prev / Next Episode controls
       let hasPrevEpisode = false;
       let hasNextEpisode = false;
       let prevLabel = "Prev Ep";
@@ -239,17 +399,15 @@
         }
       }
 
-      if (servers.length > 0 || hasPrevEpisode || hasNextEpisode) {
-        browser.runtime.sendMessage({
-          type: "pageControlsDetected",
-          servers: servers,
-          hasPrevEpisode: hasPrevEpisode,
-          hasNextEpisode: hasNextEpisode,
-          prevLabel: prevLabel,
-          nextLabel: nextLabel,
-          pageUrl: window.location.href
-        }).catch(() => {});
-      }
+      browser.runtime.sendMessage({
+        type: "pageControlsDetected",
+        servers: servers,
+        hasPrevEpisode: hasPrevEpisode,
+        hasNextEpisode: hasNextEpisode,
+        prevLabel: prevLabel,
+        nextLabel: nextLabel,
+        pageUrl: window.location.href
+      }).catch(() => {});
     } catch (_) {}
   }
 
@@ -376,6 +534,7 @@
     return false;
   });
 
+  installYouTube4kCapabilityHint();
   installDomAdSkipper();
   installDirectVideoFallbackListener();
 

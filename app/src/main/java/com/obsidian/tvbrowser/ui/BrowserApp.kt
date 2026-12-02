@@ -63,6 +63,7 @@ import com.obsidian.tvbrowser.gecko.BrowserTabState
 import com.obsidian.tvbrowser.gecko.GeckoEngineManager
 import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.player.DetectedStream
+import com.obsidian.tvbrowser.player.ExternalQualitySource
 import com.obsidian.tvbrowser.player.ExternalSubtitleTrack
 import com.obsidian.tvbrowser.player.NativeVideoPlayerController
 import com.obsidian.tvbrowser.player.StreamUrlClassifier
@@ -106,8 +107,8 @@ class BrowserController {
     var isVideoFullscreen by mutableStateOf(false)
     var activeNativeStream by mutableStateOf<DetectedStream?>(null)
     var lastDetectedStream by mutableStateOf<DetectedStream?>(null)
-    var detectedStreams by mutableStateOf<List<DetectedStream>>(emptyList())
     var detectedSubtitles by mutableStateOf<List<ExternalSubtitleTrack>>(emptyList())
+    var detectedQualitySources by mutableStateOf<List<ExternalQualitySource>>(emptyList())
     var webMediaOptions by mutableStateOf(WebPageMediaOptions())
     var isAwaitingServerSwitch by mutableStateOf(false)
 
@@ -300,6 +301,7 @@ fun BrowserApp(
             host = host,
             stream = enriched,
             externalSubtitles = controller.detectedSubtitles,
+            externalQualitySources = controller.detectedQualitySources,
             startPositionMs = startPositionMs
         )
     }
@@ -334,8 +336,8 @@ fun BrowserApp(
         cancelServerSwitchTimeout()
         pendingSwitchStartPosMs = 0L
         controller.isAwaitingServerSwitch = true
-        controller.detectedStreams = emptyList()
         controller.detectedSubtitles = emptyList()
+        controller.detectedQualitySources = emptyList()
         controller.dismissedStreamKeys.clear()
         nativePlayerController.setSwitchingServer(label)
         tabManager.getActiveSession()?.setActive(true)
@@ -409,8 +411,8 @@ fun BrowserApp(
     fun clearPageMediaState() {
         cancelServerSwitchTimeout()
         controller.lastDetectedStream = null
-        controller.detectedStreams = emptyList()
         controller.detectedSubtitles = emptyList()
+        controller.detectedQualitySources = emptyList()
         controller.webMediaOptions = WebPageMediaOptions()
         controller.dismissedStreamKeys.clear()
     }
@@ -451,16 +453,56 @@ fun BrowserApp(
     }
 
     DisposableEffect(tabManager) {
+        fun mergeQualitySources(incoming: List<ExternalQualitySource>) {
+            val currentList = controller.detectedQualitySources
+            val merged = buildList {
+                val seenKeys = HashSet<String>()
+                for (q in currentList) {
+                    if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
+                }
+                for (q in incoming) {
+                    if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
+                }
+            }
+            if (merged.size != currentList.size) {
+                controller.detectedQualitySources = merged
+                if (controller.isNativePlayerActive) {
+                    nativePlayerController.updateExternalQualitySources(merged)
+                }
+            }
+        }
+
         GeckoEngineManager.onStreamDetected = { stream ->
             val tabTitle = tabManager.getActiveTabState()?.title?.takeIf {
                 it.isNotBlank() && it != "New Tab"
             }.orEmpty()
             val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
-            controller.lastDetectedStream = enriched
-
             val key = StreamUrlClassifier.deduplicationKey(enriched.url)
-            if (controller.detectedStreams.none { StreamUrlClassifier.deduplicationKey(it.url) == key }) {
-                controller.detectedStreams = controller.detectedStreams + enriched
+
+            // If progressive quality URL includes an explicit height token, record it as a selectable quality option
+            val mimeLower = enriched.mimeType.orEmpty().lowercase()
+            if (!mimeLower.contains("mpegurl") && !mimeLower.contains("dash")) {
+                val inferredH = StreamUrlClassifier.inferHeightFromLabelOrUrl(null, enriched.url)
+                if (inferredH > 0) {
+                    val qLabel = if (inferredH >= 2160) "2160p 4K" else "${inferredH}p"
+                    mergeQualitySources(
+                        listOf(
+                            ExternalQualitySource(
+                                url = enriched.url,
+                                label = qLabel,
+                                height = inferredH,
+                                mimeType = enriched.mimeType,
+                                headers = enriched.headers
+                            )
+                        )
+                    )
+                }
+            }
+
+            if (controller.isAwaitingServerSwitch ||
+                StreamUrlClassifier.shouldReplacePrimaryStream(controller.lastDetectedStream, enriched)
+            ) {
+                controller.lastDetectedStream = enriched
             }
 
             val currentActiveKey = controller.activeNativeStream?.let {
@@ -475,7 +517,7 @@ fun BrowserApp(
                 !controller.hasAnyModalOpen &&
                 key !in controller.dismissedStreamKeys
             ) {
-                openNativePlayer(enriched)
+                openNativePlayer(controller.lastDetectedStream ?: enriched)
             }
         }
 
@@ -490,16 +532,17 @@ fun BrowserApp(
             }
         }
 
+        GeckoEngineManager.onQualitySourcesDetected = { sources ->
+            mergeQualitySources(sources)
+        }
+
         GeckoEngineManager.onPageOptionsDetected = { incoming ->
             val prev = controller.webMediaOptions
-            val mergedServers = buildList {
-                val seen = HashSet<String>()
-                for (srv in incoming.servers) {
-                    if (seen.add(srv.label.lowercase())) add(srv)
-                }
-                for (srv in prev.servers) {
-                    if (seen.add(srv.label.lowercase())) add(srv)
-                }
+            val validIncomingServers = if (incoming.servers.size >= 2) incoming.servers else emptyList()
+            val mergedServers = if (validIncomingServers.isNotEmpty()) {
+                validIncomingServers
+            } else {
+                prev.servers
             }
             controller.webMediaOptions = WebPageMediaOptions(
                 servers = mergedServers,
@@ -513,6 +556,7 @@ fun BrowserApp(
         onDispose {
             GeckoEngineManager.onStreamDetected = null
             GeckoEngineManager.onSubtitleDetected = null
+            GeckoEngineManager.onQualitySourcesDetected = null
             GeckoEngineManager.onPageOptionsDetected = null
         }
     }
@@ -648,8 +692,6 @@ fun BrowserApp(
                 NativeVideoPlayerOverlay(
                     uiState = nativePlayerState,
                     webOptions = controller.webMediaOptions,
-                    detectedStreams = controller.detectedStreams,
-                    activeStreamUrl = controller.activeNativeStream?.url.orEmpty(),
                     onTogglePlayPause = { nativePlayerController.togglePlayPause() },
                     onSeekBy = { delta -> nativePlayerController.seekBy(delta) },
                     onSelectQuality = { id -> nativePlayerController.selectQuality(id) },
@@ -657,9 +699,6 @@ fun BrowserApp(
                     onSelectSubtitle = { id -> nativePlayerController.selectSubtitle(id) },
                     onCycleSubtitleSize = { nativePlayerController.cycleSubtitleSize() },
                     onSelectWebServer = { srv -> switchWebServer(srv) },
-                    onSelectDetectedStream = { st ->
-                        openNativePlayer(st, startPositionMs = nativePlayerState.positionMs.coerceAtLeast(0L))
-                    },
                     onSelectEpisode = { dir -> switchWebEpisode(dir) },
                     onCycleSpeed = { nativePlayerController.cycleSpeed() },
                     onCycleAspectRatio = { nativePlayerController.cycleAspectRatio() },
@@ -707,9 +746,10 @@ fun BrowserApp(
                 }
             }
 
-            if (showFloating4kPill && detectedForPill != null) {
+            if (showFloating4kPill) {
+                val streamForPill = detectedForPill ?: return@Box
                 Surface(
-                    onClick = { openNativePlayer(detectedForPill) },
+                    onClick = { openNativePlayer(streamForPill) },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 14.dp, end = 20.dp)

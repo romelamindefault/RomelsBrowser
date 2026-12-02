@@ -65,7 +65,8 @@ data class TrackChoice(
     val trackIndex: Int,
     val height: Int = 0,
     val bitrate: Int = 0,
-    val externalUrl: String? = null
+    val externalUrl: String? = null,
+    val externalQualityUrl: String? = null
 )
 
 data class NativePlayerUiState(
@@ -95,8 +96,7 @@ data class NativePlayerUiState(
 
 /**
  * Hardware SurfaceView Media3 ExoPlayer controller modeled on AnantPlay's native player.
- * Bypasses browser SurfaceTexture/OES shader paths so 4K streams render with accurate colors
- * and zero UI-overlay stutter on Android TV, while supporting webpage external subtitles and server switches.
+ * Unlocks 1080p/2160p track exposure and supports webpage external subtitles, quality URLs, and server switches.
  */
 @OptIn(UnstableApi::class)
 class NativeVideoPlayerController(private val context: Context) {
@@ -112,6 +112,7 @@ class NativeVideoPlayerController(private val context: Context) {
     private var lastTracks: Tracks = Tracks.EMPTY
     private var savedVolume: Float = 1f
     private var externalSubtitlesList: List<ExternalSubtitleTrack> = emptyList()
+    private var externalQualitySourcesList: List<ExternalQualitySource> = emptyList()
     private var preparedSubtitleKeys: Set<String> = emptySet()
     private var pendingSelectSubtitleLabel: String? = null
 
@@ -131,12 +132,14 @@ class NativeVideoPlayerController(private val context: Context) {
         host: FrameLayout,
         stream: DetectedStream,
         externalSubtitles: List<ExternalSubtitleTrack> = emptyList(),
+        externalQualitySources: List<ExternalQualitySource> = emptyList(),
         startPositionMs: Long = 0L
     ) {
         release(host)
         currentStream = stream
         hostRef = WeakReference(host)
         externalSubtitlesList = externalSubtitles
+        externalQualitySourcesList = externalQualitySources
 
         val headers = stream.headers
         val userAgent = headers.entries
@@ -167,7 +170,10 @@ class NativeVideoPlayerController(private val context: Context) {
         val selector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
+                    .clearViewportSizeConstraints()
                     .setMaxVideoSize(3840, 2160)
+                    .setExceedVideoConstraintsIfNecessary(true)
+                    .setExceedRendererCapabilitiesIfNecessary(true)
                     .setForceHighestSupportedBitrate(false)
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     .build()
@@ -290,6 +296,13 @@ class NativeVideoPlayerController(private val context: Context) {
         }
     }
 
+    fun updateExternalQualitySources(sources: List<ExternalQualitySource>) {
+        externalQualitySourcesList = sources
+        if (player != null) {
+            rebuildTrackChoices(lastTracks)
+        }
+    }
+
     fun setSwitchingServer(label: String?) {
         _uiState.value = _uiState.value.copy(
             isSwitchingServer = label != null,
@@ -311,7 +324,7 @@ class NativeVideoPlayerController(private val context: Context) {
             existing.prepare()
             existing.playWhenReady = true
         } else if (host != null) {
-            attachAndPlay(host, stream, externalSubtitlesList)
+            attachAndPlay(host, stream, externalSubtitlesList, externalQualitySourcesList)
         }
     }
 
@@ -346,12 +359,38 @@ class NativeVideoPlayerController(private val context: Context) {
     }
 
     fun selectQuality(choiceId: String) {
+        val choice = _uiState.value.qualityChoices.firstOrNull { it.id == choiceId }
+        val extUrl = choice?.externalQualityUrl
+        if (extUrl != null) {
+            val p = player ?: return
+            val prev = currentStream ?: return
+            val matchedSource = externalQualitySourcesList.firstOrNull {
+                StreamUrlClassifier.deduplicationKey(it.url) == StreamUrlClassifier.deduplicationKey(extUrl)
+            }
+            val switched = prev.copy(
+                url = extUrl,
+                mimeType = matchedSource?.mimeType ?: StreamUrlClassifier.classify(extUrl)?.mimeType ?: prev.mimeType,
+                headers = matchedSource?.headers?.ifEmpty { prev.headers } ?: prev.headers
+            )
+            val resumePos = p.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = p.playWhenReady
+            currentStream = switched
+            p.setMediaItem(buildMediaItem(switched, externalSubtitlesList), resumePos)
+            p.prepare()
+            p.playWhenReady = wasPlaying
+            _uiState.value = _uiState.value.copy(
+                selectedQualityId = choiceId,
+                streamKindLabel = deriveKindLabel(switched)
+            )
+            return
+        }
+
         val selector = trackSelector ?: return
         val builder = selector.buildUponParameters()
         if (choiceId == "auto") {
             builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
         } else {
-            val choice = _uiState.value.qualityChoices.firstOrNull { it.id == choiceId } ?: return
+            if (choice == null || choice.groupIndex < 0) return
             val group = lastTracks.groups.getOrNull(choice.groupIndex) ?: return
             builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
         }
@@ -386,7 +425,6 @@ class NativeVideoPlayerController(private val context: Context) {
 
         val choice = _uiState.value.subtitleChoices.firstOrNull { it.id == choiceId } ?: return
         if (choice.externalUrl != null && choice.groupIndex < 0) {
-            // Re-prepare MediaItem with all discovered external subtitles attached at current position
             val p = player ?: return
             val stream = currentStream ?: return
             val resumePos = p.currentPosition.coerceAtLeast(0L)
@@ -518,7 +556,7 @@ class NativeVideoPlayerController(private val context: Context) {
             when (group.type) {
                 C.TRACK_TYPE_VIDEO -> {
                     for (tIdx in 0 until group.length) {
-                        if (!group.isTrackSupported(tIdx)) continue
+                        if (!group.isTrackSupported(tIdx, true)) continue
                         val fmt = group.getTrackFormat(tIdx)
                         val h = fmt.height
                         if (h <= 0) continue
@@ -606,15 +644,40 @@ class NativeVideoPlayerController(private val context: Context) {
             }
         }
 
-        val sortedQualities = listOf(TrackChoice("auto", "Auto", -1, -1)) +
-            seenHeights.values.sortedWith(compareByDescending<TrackChoice> { it.height }.thenByDescending { it.bitrate })
-
         val curState = _uiState.value
-        val validQualityId = if (sortedQualities.any { it.id == curState.selectedQualityId }) {
-            curState.selectedQualityId
+        val activeUrlKey = currentStream?.url?.let { StreamUrlClassifier.deduplicationKey(it) }.orEmpty()
+
+        val sortedQualities: List<TrackChoice>
+        val validQualityId: String
+        if (seenHeights.size >= 2) {
+            sortedQualities = listOf(TrackChoice("auto", "Auto", -1, -1)) +
+                seenHeights.values.sortedWith(compareByDescending<TrackChoice> { it.height }.thenByDescending { it.bitrate })
+            validQualityId = if (sortedQualities.any { it.id == curState.selectedQualityId }) {
+                curState.selectedQualityId
+            } else {
+                "auto"
+            }
+        } else if (externalQualitySourcesList.size >= 2) {
+            val extSorted = externalQualitySourcesList
+                .sortedWith(compareByDescending<ExternalQualitySource> { it.height }.thenBy { it.label })
+            sortedQualities = extSorted.mapIndexed { idx, src ->
+                TrackChoice(
+                    id = "extq_$idx",
+                    label = src.label,
+                    groupIndex = -1,
+                    trackIndex = -1,
+                    height = src.height,
+                    externalQualityUrl = src.url
+                )
+            }
+            validQualityId = sortedQualities.firstOrNull { choice ->
+                choice.externalQualityUrl?.let { StreamUrlClassifier.deduplicationKey(it) } == activeUrlKey
+            }?.id ?: sortedQualities.first().id
         } else {
-            "auto"
+            sortedQualities = listOf(TrackChoice("auto", "Auto", -1, -1))
+            validQualityId = "auto"
         }
+
         val validSubId = if (subtitleList.any { it.id == selectedSub }) selectedSub else "off"
 
         _uiState.value = curState.copy(

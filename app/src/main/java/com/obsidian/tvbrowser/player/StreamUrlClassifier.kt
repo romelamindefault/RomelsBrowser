@@ -4,10 +4,9 @@ import java.net.URI
 import java.util.Locale
 
 /**
- * Pure JVM classifier for intercepted media responses (HLS, DASH, and full progressive videos)
- * and external webpage subtitle tracks (.vtt, .srt, .ass, .ttml).
- * Filters out YouTube/GoogleVideo, media segments (.ts/.m4s), tiny hover previews (<2 MB),
- * storyboard thumbnail VTTs, and ad/tracker requests.
+ * Pure JVM classifier for intercepted media responses (HLS, DASH, and full progressive videos),
+ * external webpage subtitle tracks (.vtt, .srt, .ass, .ttml), resolution extraction, and
+ * master-vs-variant HLS stream preservation.
  */
 object StreamUrlClassifier {
 
@@ -84,6 +83,24 @@ object StreamUrlClassifier {
         "vtt_thumbs",
         ".bif"
     )
+
+    private val variantTokens = listOf(
+        "chunklist",
+        "prog_index",
+        "media_",
+        "video_",
+        "audio_",
+        "sub_",
+        "iframes",
+        "level_",
+        "rendition",
+        "index-v1",
+        "bitrate"
+    )
+
+    private val variantResRegex = Regex("(?:^|[^a-z0-9])(2160|1440|1080|720|480|360|240)p?(?:[^0-9]|$)")
+
+    private val resolutionExtractRegex = Regex("(?:^|[^0-9])(2160|1440|1080|720|480|360|240)(?:p)?(?:[^0-9]|$)")
 
     private val languageTokenMap = mapOf(
         "en" to ("en" to "English"),
@@ -212,6 +229,70 @@ object StreamUrlClassifier {
         return null
     }
 
+    fun isLikelyVariantPlaylist(url: String): Boolean {
+        val path = extractNormalizedPath(url)
+        val lastTwoSegments = path.split('/').filter { it.isNotBlank() }.takeLast(2).joinToString("/")
+        if (variantTokens.any { lastTwoSegments.contains(it) }) {
+            return true
+        }
+        return variantResRegex.containsMatchIn(lastTwoSegments)
+    }
+
+    fun isLikelyMasterPlaylist(url: String): Boolean {
+        if (isLikelyVariantPlaylist(url)) return false
+        val fileName = extractNormalizedPath(url).substringAfterLast('/')
+        return fileName.contains("master.m3u8") ||
+            fileName.contains("manifest.m3u8") ||
+            fileName.contains("playlist.m3u8") ||
+            fileName.contains("index.m3u8")
+    }
+
+    fun shouldReplacePrimaryStream(current: DetectedStream?, incoming: DetectedStream): Boolean {
+        if (current == null) return true
+        val curMime = current.mimeType.orEmpty().lowercase(Locale.US)
+        val incMime = incoming.mimeType.orEmpty().lowercase(Locale.US)
+        val curIsAdaptive = curMime.contains("mpegurl") || curMime.contains("dash+xml")
+        val incIsHls = incMime.contains("mpegurl")
+        if (!curIsAdaptive || !incIsHls) return true
+
+        val curHost = runCatching { URI(current.url.trim()).host?.lowercase(Locale.US) }.getOrNull()
+        val incHost = runCatching { URI(incoming.url.trim()).host?.lowercase(Locale.US) }.getOrNull()
+        if (curHost == null || curHost != incHost) return true
+
+        val curIsVariant = isLikelyVariantPlaylist(current.url)
+        val incIsVariant = isLikelyVariantPlaylist(incoming.url)
+        if (incIsVariant && !curIsVariant) return false
+
+        val curDir = extractNormalizedPath(current.url).substringBeforeLast('/', "")
+        val incPath = extractNormalizedPath(incoming.url)
+        val incDir = incPath.substringBeforeLast('/', "")
+        if (curDir.isNotEmpty() && incDir.startsWith("$curDir/") && incDir.length > curDir.length) {
+            return false
+        }
+
+        if (curIsVariant && isLikelyMasterPlaylist(incoming.url)) {
+            return true
+        }
+        return false
+    }
+
+    fun inferHeightFromLabelOrUrl(label: String?, url: String): Int {
+        val sources = listOfNotNull(label?.lowercase(Locale.US), extractNormalizedPath(url))
+        for (src in sources) {
+            val match = resolutionExtractRegex.find(src)
+            if (match != null) {
+                val n = match.groupValues[1].toIntOrNull() ?: 0
+                if (n > 0) return n
+            }
+            if (src.contains("4k") || src.contains("uhd")) return 2160
+            if (src.contains("2k") || src.contains("qhd")) return 1440
+            if (src.contains("fhd") || src.contains("fullhd")) return 1080
+        }
+        val cleanLabel = label?.lowercase(Locale.US).orEmpty()
+        if (cleanLabel == "hd") return 720
+        return 0
+    }
+
     fun classifySubtitle(
         url: String,
         responseContentType: String? = null,
@@ -275,6 +356,11 @@ object StreamUrlClassifier {
             return "$scheme://$host$port$path"
         }
         return url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+    }
+
+    private fun extractNormalizedPath(rawUrl: String): String {
+        val parsedPath = runCatching { URI(rawUrl.trim()).path }.getOrNull()
+        return (parsedPath ?: rawUrl.substringBefore('?').substringBefore('#')).lowercase(Locale.US)
     }
 
     private fun containsPlaylistMarker(lowerUrl: String, ext: String): Boolean {

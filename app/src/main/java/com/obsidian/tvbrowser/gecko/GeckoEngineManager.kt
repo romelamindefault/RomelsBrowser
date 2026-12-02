@@ -10,6 +10,7 @@ import com.obsidian.tvbrowser.adblock.SurrogateType
 import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.model.BrowserSettings
 import com.obsidian.tvbrowser.player.DetectedStream
+import com.obsidian.tvbrowser.player.ExternalQualitySource
 import com.obsidian.tvbrowser.player.ExternalSubtitleTrack
 import com.obsidian.tvbrowser.player.StreamUrlClassifier
 import com.obsidian.tvbrowser.player.WebPageMediaOptions
@@ -72,6 +73,9 @@ object GeckoEngineManager {
 
     @Volatile
     var onPageOptionsDetected: ((WebPageMediaOptions) -> Unit)? = null
+
+    @Volatile
+    var onQualitySourcesDetected: ((List<ExternalQualitySource>) -> Unit)? = null
 
     private val requestSeq = AtomicInteger(1)
     private val scrollCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
@@ -457,6 +461,43 @@ object GeckoEngineManager {
                                 )
                                 mainHandler.post {
                                     onPageOptionsDetected?.invoke(options)
+                                }
+                            }
+
+                            "pageQualitySourcesDetected" -> {
+                                val srcArr = obj.optJSONArray("sources") ?: return
+                                val parsed = buildList {
+                                    for (i in 0 until srcArr.length()) {
+                                        val s = srcArr.optJSONObject(i) ?: continue
+                                        val rawUrl = s.optString("url")
+                                        if (rawUrl.isBlank()) continue
+                                        val classified = StreamUrlClassifier.classify(rawUrl) ?: continue
+                                        val rawLabel = s.optString("label").trim()
+                                        val givenH = s.optInt("height", 0)
+                                        val inferredH = if (givenH > 0) {
+                                            givenH
+                                        } else {
+                                            StreamUrlClassifier.inferHeightFromLabelOrUrl(rawLabel, rawUrl)
+                                        }
+                                        val finalLabel = rawLabel.ifBlank {
+                                            if (inferredH >= 2160) "2160p 4K"
+                                            else if (inferredH > 0) "${inferredH}p"
+                                            else "Source ${size + 1}"
+                                        }
+                                        add(
+                                            ExternalQualitySource(
+                                                url = rawUrl,
+                                                label = finalLabel,
+                                                height = inferredH,
+                                                mimeType = classified.mimeType
+                                            )
+                                        )
+                                    }
+                                }
+                                if (parsed.isNotEmpty()) {
+                                    mainHandler.post {
+                                        onQualitySourcesDetected?.invoke(parsed)
+                                    }
                                 }
                             }
                         }

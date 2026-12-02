@@ -322,6 +322,14 @@
       });
       return false;
     }
+    if (msg.type === "pageQualitySourcesDetected") {
+      postNative({
+        type: "pageQualitySourcesDetected",
+        sources: Array.isArray(msg.sources) ? msg.sources : [],
+        pageUrl: msg.pageUrl || ""
+      });
+      return false;
+    }
     if (msg.type === "pageVideoStreamDetected" && msg.url) {
       postNative({
         type: "pageVideoStreamDetected",

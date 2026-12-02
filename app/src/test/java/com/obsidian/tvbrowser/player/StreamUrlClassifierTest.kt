@@ -1,8 +1,10 @@
 package com.obsidian.tvbrowser.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StreamUrlClassifierTest {
@@ -117,6 +119,46 @@ class StreamUrlClassifierTest {
         assertNull(StreamUrlClassifier.classifySubtitle("https://cdn.example.com/thumbnails.vtt"))
         assertNull(StreamUrlClassifier.classifySubtitle("https://cdn.example.com/storyboard-01.vtt"))
         assertNull(StreamUrlClassifier.classifySubtitle("https://cdn.example.com/sprites/seek_preview.vtt"))
+    }
+
+    @Test
+    fun shouldReplacePrimaryStream_preservesMasterPlaylistOverVariants() {
+        val master = DetectedStream(
+            url = "https://cdn.example.com/hls/abc/master.m3u8",
+            mimeType = "application/x-mpegURL"
+        )
+        val variant720 = DetectedStream(
+            url = "https://cdn.example.com/hls/abc/720p/index.m3u8",
+            mimeType = "application/x-mpegURL"
+        )
+        val chunklist = DetectedStream(
+            url = "https://cdn.example.com/hls/abc/chunklist_b2500000.m3u8",
+            mimeType = "application/x-mpegURL"
+        )
+        val subFolderIndex = DetectedStream(
+            url = "https://cdn.example.com/hls/abc/high/index.m3u8",
+            mimeType = "application/x-mpegURL"
+        )
+        val otherHost = DetectedStream(
+            url = "https://cdn2.other.net/live/master.m3u8",
+            mimeType = "application/x-mpegURL"
+        )
+
+        assertTrue(StreamUrlClassifier.shouldReplacePrimaryStream(null, master))
+        assertFalse(StreamUrlClassifier.shouldReplacePrimaryStream(master, variant720))
+        assertFalse(StreamUrlClassifier.shouldReplacePrimaryStream(master, chunklist))
+        assertFalse(StreamUrlClassifier.shouldReplacePrimaryStream(master, subFolderIndex))
+        assertTrue(StreamUrlClassifier.shouldReplacePrimaryStream(variant720, master))
+        assertTrue(StreamUrlClassifier.shouldReplacePrimaryStream(master, otherHost))
+    }
+
+    @Test
+    fun inferHeightFromLabelOrUrl_extractsCommonResolutions() {
+        assertEquals(2160, StreamUrlClassifier.inferHeightFromLabelOrUrl("4K UHD", "https://cdn.example.com/v.mp4"))
+        assertEquals(2160, StreamUrlClassifier.inferHeightFromLabelOrUrl(null, "https://cdn.example.com/movie_2160p.mp4"))
+        assertEquals(1080, StreamUrlClassifier.inferHeightFromLabelOrUrl("1080p", "https://cdn.example.com/v.mp4"))
+        assertEquals(720, StreamUrlClassifier.inferHeightFromLabelOrUrl(null, "https://cdn.example.com/vod/720/clip.mp4"))
+        assertEquals(480, StreamUrlClassifier.inferHeightFromLabelOrUrl("480p", "https://cdn.example.com/v.mp4"))
     }
 
     @Test
