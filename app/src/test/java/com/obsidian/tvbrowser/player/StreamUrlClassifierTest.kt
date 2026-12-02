@@ -21,6 +21,21 @@ class StreamUrlClassifierTest {
     }
 
     @Test
+    fun classify_detectsProxyManifestsInsideQueryParameters() {
+        val proxyHls = StreamUrlClassifier.classify(
+            url = "https://worker.example.net/proxy?url=https://edge.cdn/master.m3u8&ref=abc",
+            statusCode = 200
+        )
+        assertEquals(StreamUrlClassifier.StreamKind.HLS, proxyHls?.kind)
+
+        val proxyDash = StreamUrlClassifier.classify(
+            url = "https://worker.example.net/fetch?src=/vod/stream.mpd?sig=9",
+            statusCode = 200
+        )
+        assertEquals(StreamUrlClassifier.StreamKind.DASH, proxyDash?.kind)
+    }
+
+    @Test
     fun classify_detectsManifestByMimeTypeWhenUrlHasNoExtension() {
         val hls = StreamUrlClassifier.classify(
             url = "https://stream.example.com/playlist?id=9981",
@@ -74,6 +89,34 @@ class StreamUrlClassifierTest {
         assertNull(StreamUrlClassifier.classify("https://pubads.g.doubleclick.net/gampad/ads.m3u8"))
         assertNull(StreamUrlClassifier.classify("https://ads.example.com/vast/preroll.mp4", contentLength = 5_000_000L))
         assertNull(StreamUrlClassifier.classify("https://cdn.example.com/master.m3u8", statusCode = 403))
+    }
+
+    @Test
+    fun classifySubtitle_detectsVttSrtAssAndFiltersStoryboards() {
+        val vtt = StreamUrlClassifier.classifySubtitle("https://sub.example.com/subs/movie_en.vtt?v=1")
+        assertNotNull(vtt)
+        assertEquals("text/vtt", vtt?.mimeType)
+        assertEquals("English", vtt?.inferredLabel)
+        assertEquals("en", vtt?.inferredLang)
+
+        val srt = StreamUrlClassifier.classifySubtitle(
+            url = "https://sub.example.com/tracks/track-02.srt",
+            explicitLabel = "Spanish (LA)",
+            explicitLang = "es"
+        )
+        assertEquals("application/x-subrip", srt?.mimeType)
+        assertEquals("Spanish (LA)", srt?.inferredLabel)
+        assertEquals("es", srt?.inferredLang)
+
+        val assByMime = StreamUrlClassifier.classifySubtitle(
+            url = "https://sub.example.com/caption.ass",
+            responseContentType = "text/x-ssa"
+        )
+        assertEquals("text/x-ssa", assByMime?.mimeType)
+
+        assertNull(StreamUrlClassifier.classifySubtitle("https://cdn.example.com/thumbnails.vtt"))
+        assertNull(StreamUrlClassifier.classifySubtitle("https://cdn.example.com/storyboard-01.vtt"))
+        assertNull(StreamUrlClassifier.classifySubtitle("https://cdn.example.com/sprites/seek_preview.vtt"))
     }
 
     @Test

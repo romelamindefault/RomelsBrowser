@@ -2,6 +2,7 @@
   "use strict";
 
   let adblockEnabled = true;
+  const frameTag = Math.random().toString(36).slice(2, 7);
 
   function upsertStyle(id, cssText) {
     try {
@@ -73,6 +74,212 @@
     }, 650);
   }
 
+  function resolveAbsoluteUrl(rawUrl) {
+    try {
+      if (!rawUrl) return "";
+      return new URL(rawUrl, window.location.href).href;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function isExcludedYouTubeHost() {
+    const h = (window.location && window.location.hostname ? window.location.hostname : "").toLowerCase();
+    return h === "youtube.com" || h.endsWith(".youtube.com") || h === "youtu.be" || h === "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com");
+  }
+
+  function scanAndReportPageControls() {
+    if (isExcludedYouTubeHost()) return;
+    try {
+      // 1. Collect subtitle <track> elements in DOM
+      const tracks = [];
+      const seenSubUrls = new Set();
+      const trackEls = document.querySelectorAll("track[src]");
+      for (let i = 0; i < trackEls.length; i++) {
+        const t = trackEls[i];
+        const kind = (t.getAttribute("kind") || "").toLowerCase();
+        if (kind && kind !== "subtitles" && kind !== "captions") continue;
+        const absUrl = resolveAbsoluteUrl(t.getAttribute("src") || t.src);
+        if (!absUrl || !absUrl.startsWith("http") || seenSubUrls.has(absUrl)) continue;
+        seenSubUrls.add(absUrl);
+        tracks.push({
+          url: absUrl,
+          label: (t.getAttribute("label") || t.label || "").trim(),
+          language: (t.getAttribute("srclang") || t.srclang || "").trim()
+        });
+      }
+
+      // Check JWPlayer captions API if exposed in page context
+      try {
+        if (typeof window.jwplayer === "function") {
+          const jw = window.jwplayer();
+          if (jw && typeof jw.getCaptionsList === "function") {
+            const list = jw.getCaptionsList() || [];
+            for (let i = 0; i < list.length; i++) {
+              const item = list[i];
+              if (!item || !item.id || item.id === "off") continue;
+              const absUrl = resolveAbsoluteUrl(item.file || item.id);
+              if (absUrl && absUrl.startsWith("http") && !seenSubUrls.has(absUrl)) {
+                seenSubUrls.add(absUrl);
+                tracks.push({
+                  url: absUrl,
+                  label: (item.label || "").trim(),
+                  language: ""
+                });
+              }
+            }
+          }
+        }
+      } catch (_) {}
+
+      if (tracks.length > 0) {
+        browser.runtime.sendMessage({
+          type: "pageSubtitlesDetected",
+          tracks: tracks,
+          pageUrl: window.location.href
+        }).catch(() => {});
+      }
+
+      // 2. Scan Server / Source selector buttons and Episode Prev/Next controls
+      const servers = [];
+      const seenLabels = new Set();
+      let srvCounter = 0;
+
+      const ignoreWords = ["login", "sign in", "register", "comment", "share", "facebook", "twitter", "discord", "telegram", "home", "search", "privacy", "dmca"];
+      const serverContainerSel = [
+        "[class*='server']", "[id*='server']",
+        "[class*='source']", "[id*='source']",
+        "[class*='mirror']", "[id*='mirror']",
+        "[class*='provider']", "[id*='provider']",
+        "[class*='player-list']", "[class*='stream']"
+      ].join(",");
+
+      const candidates = [];
+      const containers = document.querySelectorAll(serverContainerSel);
+      for (let i = 0; i < containers.length; i++) {
+        const box = containers[i];
+        if (!box || (box.closest && box.closest("nav, header, footer"))) continue;
+        const inner = box.querySelectorAll("button, a, li, [role='button'], option");
+        for (let j = 0; j < inner.length; j++) {
+          candidates.push(inner[j]);
+        }
+      }
+
+      const attrCandidates = document.querySelectorAll("[data-server], [data-sv], [data-embed], [data-source], [data-link-id], [data-server-id]");
+      for (let i = 0; i < attrCandidates.length; i++) {
+        candidates.push(attrCandidates[i]);
+      }
+
+      for (let i = 0; i < candidates.length && servers.length < 20; i++) {
+        const el = candidates[i];
+        if (!el || (el.closest && el.closest("header, footer"))) continue;
+        const text = (el.textContent || el.getAttribute("title") || el.getAttribute("data-server") || "").replace(/\s+/g, " ").trim();
+        if (!text || text.length < 1 || text.length > 32) continue;
+        const lowerText = text.toLowerCase();
+        let bad = false;
+        for (let k = 0; k < ignoreWords.length; k++) {
+          if (lowerText.indexOf(ignoreWords[k]) >= 0) {
+            bad = true;
+            break;
+          }
+        }
+        if (bad || seenLabels.has(lowerText)) continue;
+        seenLabels.add(lowerText);
+
+        let srvId = el.getAttribute("data-obs-srv-id");
+        if (!srvId) {
+          srvId = frameTag + "_srv_" + srvCounter++;
+          el.setAttribute("data-obs-srv-id", srvId);
+        }
+        const cls = (el.className && typeof el.className === "string" ? el.className : "").toLowerCase();
+        const isActive =
+          cls.indexOf("active") >= 0 ||
+          cls.indexOf("selected") >= 0 ||
+          cls.indexOf("current") >= 0 ||
+          el.getAttribute("aria-selected") === "true" ||
+          el.getAttribute("aria-pressed") === "true" ||
+          (el.tagName === "OPTION" && !!el.selected);
+
+        servers.push({ id: srvId, label: text, isActive: isActive });
+      }
+
+      // 3. Scan Prev / Next Episode controls
+      let hasPrevEpisode = false;
+      let hasNextEpisode = false;
+      let prevLabel = "Prev Ep";
+      let nextLabel = "Next Ep";
+      const epEls = document.querySelectorAll("a, button, [role='button']");
+      for (let i = 0; i < epEls.length; i++) {
+        const el = epEls[i];
+        const cls = (el.className && typeof el.className === "string" ? el.className : "").toLowerCase();
+        const idAttr = (el.id || "").toLowerCase();
+        const txt = (el.textContent || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+        const lowerTxt = txt.toLowerCase();
+        if (txt.length > 28) continue;
+
+        if (!hasPrevEpisode && (
+          lowerTxt === "prev" || lowerTxt === "previous" ||
+          lowerTxt.indexOf("prev ep") >= 0 || lowerTxt.indexOf("previous ep") >= 0 ||
+          cls.indexOf("prev-ep") >= 0 || cls.indexOf("ep-prev") >= 0 || cls.indexOf("btn-prev") >= 0 ||
+          idAttr.indexOf("prev-ep") >= 0 || idAttr.indexOf("prev_ep") >= 0
+        )) {
+          hasPrevEpisode = true;
+          el.setAttribute("data-obs-ep-dir", "prev");
+          if (txt.length >= 2) prevLabel = txt;
+        }
+        if (!hasNextEpisode && (
+          lowerTxt === "next" ||
+          lowerTxt.indexOf("next ep") >= 0 ||
+          cls.indexOf("next-ep") >= 0 || cls.indexOf("ep-next") >= 0 || cls.indexOf("btn-next") >= 0 ||
+          idAttr.indexOf("next-ep") >= 0 || idAttr.indexOf("next_ep") >= 0
+        )) {
+          hasNextEpisode = true;
+          el.setAttribute("data-obs-ep-dir", "next");
+          if (txt.length >= 2) nextLabel = txt;
+        }
+      }
+
+      if (servers.length > 0 || hasPrevEpisode || hasNextEpisode) {
+        browser.runtime.sendMessage({
+          type: "pageControlsDetected",
+          servers: servers,
+          hasPrevEpisode: hasPrevEpisode,
+          hasNextEpisode: hasNextEpisode,
+          prevLabel: prevLabel,
+          nextLabel: nextLabel,
+          pageUrl: window.location.href
+        }).catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function installDirectVideoFallbackListener() {
+    if (window.__obsDirectVideoHooked || isExcludedYouTubeHost()) return;
+    window.__obsDirectVideoHooked = true;
+    let lastReportedSrc = "";
+
+    function inspectVideoTarget(ev) {
+      try {
+        const v = ev && ev.target;
+        if (!v || v.tagName !== "VIDEO") return;
+        const src = resolveAbsoluteUrl(v.currentSrc || v.src || "");
+        if (!src || !src.startsWith("http") || src === lastReportedSrc) return;
+        if (v.duration && isFinite(v.duration) && v.duration > 0 && v.duration < 8) return;
+        lastReportedSrc = src;
+        browser.runtime.sendMessage({
+          type: "pageVideoStreamDetected",
+          url: src,
+          mimeType: "",
+          pageUrl: window.location.href
+        }).catch(() => {});
+        setTimeout(scanAndReportPageControls, 400);
+      } catch (_) {}
+    }
+
+    document.addEventListener("play", inspectVideoTarget, true);
+    document.addEventListener("loadedmetadata", inspectVideoTarget, true);
+  }
+
   function checkCanScrollUp(fx, fy) {
     try {
       const se = document.scrollingElement || document.documentElement || document.body;
@@ -138,10 +345,49 @@
       } catch (_) {}
       return false;
     }
+    if (msg.type === "scanPageControls") {
+      scanAndReportPageControls();
+      return false;
+    }
+    if (msg.type === "clickPageServer" && msg.serverId) {
+      try {
+        const target = document.querySelector('[data-obs-srv-id="' + String(msg.serverId).replace(/"/g, "") + '"]');
+        if (target) {
+          if (target.tagName === "OPTION" && target.parentElement && target.parentElement.tagName === "SELECT") {
+            target.selected = true;
+            target.parentElement.dispatchEvent(new Event("change", { bubbles: true }));
+          } else {
+            target.click();
+          }
+        }
+      } catch (_) {}
+      return false;
+    }
+    if (msg.type === "clickPageEpisode" && msg.direction) {
+      try {
+        const dir = msg.direction === "prev" ? "prev" : "next";
+        const target = document.querySelector('[data-obs-ep-dir="' + dir + '"]');
+        if (target) {
+          target.click();
+        }
+      } catch (_) {}
+      return false;
+    }
     return false;
   });
 
   installDomAdSkipper();
+  installDirectVideoFallbackListener();
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      setTimeout(scanAndReportPageControls, 800);
+      setTimeout(scanAndReportPageControls, 2800);
+    }, { once: true });
+  } else {
+    setTimeout(scanAndReportPageControls, 800);
+    setTimeout(scanAndReportPageControls, 2800);
+  }
 
   try {
     const host = (window.location && window.location.hostname) ? window.location.hostname : "";

@@ -2,6 +2,7 @@ package com.obsidian.tvbrowser.player
 
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
@@ -23,12 +24,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.obsidian.tvbrowser.model.BrowserViewMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
+import java.util.Locale
 
 @OptIn(UnstableApi::class)
 enum class VideoAspectMode(val label: String, val resizeMode: Int) {
@@ -43,19 +46,35 @@ enum class VideoAspectMode(val label: String, val resizeMode: Int) {
     }
 }
 
+enum class SubtitleSize(val label: String, val fraction: Float) {
+    SMALL("Small", 0.045f),
+    MEDIUM("Medium", 0.06f),
+    LARGE("Large", 0.08f);
+
+    fun next(): SubtitleSize = when (this) {
+        SMALL -> MEDIUM
+        MEDIUM -> LARGE
+        LARGE -> SMALL
+    }
+}
+
 data class TrackChoice(
     val id: String,
     val label: String,
     val groupIndex: Int,
     val trackIndex: Int,
     val height: Int = 0,
-    val bitrate: Int = 0
+    val bitrate: Int = 0,
+    val externalUrl: String? = null
 )
 
 data class NativePlayerUiState(
     val streamTitle: String = "",
+    val streamKindLabel: String = "",
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = true,
+    val isSwitchingServer: Boolean = false,
+    val switchingServerLabel: String? = null,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
@@ -63,6 +82,7 @@ data class NativePlayerUiState(
     val videoHeight: Int = 0,
     val playbackSpeed: Float = 1.0f,
     val aspectMode: VideoAspectMode = VideoAspectMode.FIT,
+    val subtitleSize: SubtitleSize = SubtitleSize.MEDIUM,
     val isMuted: Boolean = false,
     val qualityChoices: List<TrackChoice> = listOf(TrackChoice("auto", "Auto", -1, -1)),
     val selectedQualityId: String = "auto",
@@ -76,7 +96,7 @@ data class NativePlayerUiState(
 /**
  * Hardware SurfaceView Media3 ExoPlayer controller modeled on AnantPlay's native player.
  * Bypasses browser SurfaceTexture/OES shader paths so 4K streams render with accurate colors
- * and zero UI-overlay stutter on Android TV.
+ * and zero UI-overlay stutter on Android TV, while supporting webpage external subtitles and server switches.
  */
 @OptIn(UnstableApi::class)
 class NativeVideoPlayerController(private val context: Context) {
@@ -91,6 +111,9 @@ class NativeVideoPlayerController(private val context: Context) {
     private var currentStream: DetectedStream? = null
     private var lastTracks: Tracks = Tracks.EMPTY
     private var savedVolume: Float = 1f
+    private var externalSubtitlesList: List<ExternalSubtitleTrack> = emptyList()
+    private var preparedSubtitleKeys: Set<String> = emptySet()
+    private var pendingSelectSubtitleLabel: String? = null
 
     private val _uiState = MutableStateFlow(NativePlayerUiState())
     val uiState: StateFlow<NativePlayerUiState> = _uiState.asStateFlow()
@@ -104,10 +127,16 @@ class NativeVideoPlayerController(private val context: Context) {
         }
     }
 
-    fun attachAndPlay(host: FrameLayout, stream: DetectedStream) {
+    fun attachAndPlay(
+        host: FrameLayout,
+        stream: DetectedStream,
+        externalSubtitles: List<ExternalSubtitleTrack> = emptyList(),
+        startPositionMs: Long = 0L
+    ) {
         release(host)
         currentStream = stream
         hostRef = WeakReference(host)
+        externalSubtitlesList = externalSubtitles
 
         val headers = stream.headers
         val userAgent = headers.entries
@@ -140,6 +169,7 @@ class NativeVideoPlayerController(private val context: Context) {
                 buildUponParameters()
                     .setMaxVideoSize(3840, 2160)
                     .setForceHighestSupportedBitrate(false)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     .build()
             )
         }
@@ -158,11 +188,27 @@ class NativeVideoPlayerController(private val context: Context) {
             .setLoadControl(loadControl)
             .build()
 
+        val initialSubSize = _uiState.value.subtitleSize
         val view = PlayerView(appContext).apply {
             useController = false
             resizeMode = VideoAspectMode.FIT.resizeMode
             keepScreenOn = true
             setShutterBackgroundColor(Color.BLACK)
+            subtitleView?.apply {
+                setApplyEmbeddedStyles(false)
+                setApplyEmbeddedFontSizes(false)
+                setStyle(
+                    CaptionStyleCompat(
+                        Color.WHITE,
+                        Color.argb(153, 0, 0, 0),
+                        Color.TRANSPARENT,
+                        CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                        Color.BLACK,
+                        null
+                    )
+                )
+                setFractionalTextSize(initialSubSize.fraction)
+            }
             player = exoPlayer
         }
 
@@ -178,9 +224,15 @@ class NativeVideoPlayerController(private val context: Context) {
         player = exoPlayer
         playerView = view
         savedVolume = 1f
+        pendingSelectSubtitleLabel = null
+
         _uiState.value = NativePlayerUiState(
             streamTitle = stream.title.ifBlank { "Hardware 4K Player" },
-            isBuffering = true
+            streamKindLabel = deriveKindLabel(stream),
+            isBuffering = true,
+            isSwitchingServer = false,
+            switchingServerLabel = null,
+            subtitleSize = initialSubSize
         )
 
         exoPlayer.addListener(object : Player.Listener {
@@ -213,25 +265,36 @@ class NativeVideoPlayerController(private val context: Context) {
                 _uiState.value = _uiState.value.copy(
                     isBuffering = false,
                     isPlaying = false,
+                    isSwitchingServer = false,
+                    switchingServerLabel = null,
                     errorMessage = error.localizedMessage ?: "Unable to play stream (${error.errorCodeName})"
                 )
             }
         })
 
-        val mediaItem = MediaItem.Builder()
-            .setUri(stream.url)
-            .apply {
-                if (!stream.mimeType.isNullOrBlank()) {
-                    setMimeType(stream.mimeType)
-                }
-            }
-            .build()
-
+        val mediaItem = buildMediaItem(stream, externalSubtitles)
         exoPlayer.setMediaItem(mediaItem)
+        if (startPositionMs > 0L) {
+            exoPlayer.seekTo(startPositionMs)
+        }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
         mainHandler.removeCallbacks(progressTicker)
         mainHandler.post(progressTicker)
+    }
+
+    fun updateExternalSubtitles(subtitles: List<ExternalSubtitleTrack>) {
+        externalSubtitlesList = subtitles
+        if (player != null) {
+            rebuildTrackChoices(lastTracks)
+        }
+    }
+
+    fun setSwitchingServer(label: String?) {
+        _uiState.value = _uiState.value.copy(
+            isSwitchingServer = label != null,
+            switchingServerLabel = label
+        )
     }
 
     fun retry() {
@@ -239,11 +302,16 @@ class NativeVideoPlayerController(private val context: Context) {
         val host = hostRef?.get()
         val existing = player
         if (existing != null) {
-            _uiState.value = _uiState.value.copy(errorMessage = null, isBuffering = true)
+            _uiState.value = _uiState.value.copy(
+                errorMessage = null,
+                isBuffering = true,
+                isSwitchingServer = false,
+                switchingServerLabel = null
+            )
             existing.prepare()
             existing.playWhenReady = true
         } else if (host != null) {
-            attachAndPlay(host, stream)
+            attachAndPlay(host, stream, externalSubtitlesList)
         }
     }
 
@@ -307,18 +375,48 @@ class NativeVideoPlayerController(private val context: Context) {
         val selector = trackSelector ?: return
         val builder = selector.buildUponParameters()
         if (choiceId == "off") {
+            pendingSelectSubtitleLabel = null
             builder
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-        } else {
-            val choice = _uiState.value.subtitleChoices.firstOrNull { it.id == choiceId } ?: return
-            val group = lastTracks.groups.getOrNull(choice.groupIndex) ?: return
-            builder
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
+            selector.setParameters(builder.build())
+            _uiState.value = _uiState.value.copy(selectedSubtitleId = "off")
+            return
         }
+
+        val choice = _uiState.value.subtitleChoices.firstOrNull { it.id == choiceId } ?: return
+        if (choice.externalUrl != null && choice.groupIndex < 0) {
+            // Re-prepare MediaItem with all discovered external subtitles attached at current position
+            val p = player ?: return
+            val stream = currentStream ?: return
+            val resumePos = p.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = p.playWhenReady
+            pendingSelectSubtitleLabel = choice.label
+            selector.setParameters(
+                builder
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .build()
+            )
+            p.setMediaItem(buildMediaItem(stream, externalSubtitlesList), resumePos)
+            p.prepare()
+            p.playWhenReady = wasPlaying
+            return
+        }
+
+        val group = lastTracks.groups.getOrNull(choice.groupIndex) ?: return
+        pendingSelectSubtitleLabel = null
+        builder
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
         selector.setParameters(builder.build())
         _uiState.value = _uiState.value.copy(selectedSubtitleId = choiceId)
+    }
+
+    fun cycleSubtitleSize() {
+        val next = _uiState.value.subtitleSize.next()
+        playerView?.subtitleView?.setFractionalTextSize(next.fraction)
+        _uiState.value = _uiState.value.copy(subtitleSize = next)
     }
 
     fun cycleSpeed() {
@@ -360,7 +458,39 @@ class NativeVideoPlayerController(private val context: Context) {
         player = null
         trackSelector = null
         lastTracks = Tracks.EMPTY
+        preparedSubtitleKeys = emptySet()
+        pendingSelectSubtitleLabel = null
         host?.removeAllViews()
+    }
+
+    private fun buildMediaItem(
+        stream: DetectedStream,
+        externalSubtitles: List<ExternalSubtitleTrack>
+    ): MediaItem {
+        val subConfigs = externalSubtitles.map { sub ->
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setMimeType(sub.mimeType)
+                .setLabel(sub.label)
+                .apply {
+                    if (sub.language.isNotBlank()) {
+                        setLanguage(sub.language)
+                    }
+                }
+                .build()
+        }
+        preparedSubtitleKeys = externalSubtitles.map { StreamUrlClassifier.deduplicationKey(it.url) }.toSet()
+
+        return MediaItem.Builder()
+            .setUri(stream.url)
+            .apply {
+                if (!stream.mimeType.isNullOrBlank()) {
+                    setMimeType(stream.mimeType)
+                }
+                if (subConfigs.isNotEmpty()) {
+                    setSubtitleConfigurations(subConfigs)
+                }
+            }
+            .build()
     }
 
     private fun syncProgress() {
@@ -381,6 +511,7 @@ class NativeVideoPlayerController(private val context: Context) {
         val audioList = mutableListOf<TrackChoice>()
         var selectedAudio: String? = null
         val subtitleList = mutableListOf(TrackChoice("off", "Off", -1, -1))
+        val seenSubLabels = mutableSetOf<String>()
         var selectedSub = "off"
 
         for ((gIdx, group) in tracks.groups.withIndex()) {
@@ -394,7 +525,7 @@ class NativeVideoPlayerController(private val context: Context) {
                         val br = fmt.bitrate.coerceAtLeast(0)
                         val label = buildString {
                             if (h >= 2160) append("2160p 4K") else append("${h}p")
-                            if (br > 0) append(" · ${String.format("%.1f", br / 1_000_000f)} Mbps")
+                            if (br > 0) append(" · ${String.format(Locale.US, "%.1f", br / 1_000_000f)} Mbps")
                         }
                         val id = "v_${gIdx}_${tIdx}"
                         val candidate = TrackChoice(id, label, gIdx, tIdx, height = h, bitrate = br)
@@ -409,7 +540,7 @@ class NativeVideoPlayerController(private val context: Context) {
                     for (tIdx in 0 until group.length) {
                         if (!group.isTrackSupported(tIdx)) continue
                         val fmt = group.getTrackFormat(tIdx)
-                        val lang = fmt.language?.uppercase()?.takeIf { it != "UND" } ?: "Track ${audioList.size + 1}"
+                        val lang = fmt.language?.uppercase(Locale.US)?.takeIf { it != "UND" } ?: "Track ${audioList.size + 1}"
                         val extra = fmt.label?.takeIf { it.isNotBlank() && !it.equals(lang, true) }
                         val label = if (extra != null) "$lang · $extra" else lang
                         val id = "a_${gIdx}_${tIdx}"
@@ -424,15 +555,53 @@ class NativeVideoPlayerController(private val context: Context) {
                     for (tIdx in 0 until group.length) {
                         if (!group.isTrackSupported(tIdx)) continue
                         val fmt = group.getTrackFormat(tIdx)
-                        val lang = fmt.language?.uppercase()?.takeIf { it != "UND" } ?: "Sub ${subtitleList.size}"
-                        val extra = fmt.label?.takeIf { it.isNotBlank() && !it.equals(lang, true) }
-                        val label = if (extra != null) "$lang · $extra" else lang
+                        val lang = fmt.language?.uppercase(Locale.US)?.takeIf { it != "UND" }
+                        val label = fmt.label?.takeIf { it.isNotBlank() }
+                            ?: lang
+                            ?: "Sub ${subtitleList.size}"
                         val id = "s_${gIdx}_${tIdx}"
                         subtitleList += TrackChoice(id, label, gIdx, tIdx)
+                        seenSubLabels += label.lowercase(Locale.US)
                         if (group.isTrackSelected(tIdx)) {
                             selectedSub = id
                         }
                     }
+                }
+            }
+        }
+
+        // Append newly discovered external webpage subtitles not yet prepared in MediaItem
+        externalSubtitlesList.forEachIndexed { idx, ext ->
+            val key = StreamUrlClassifier.deduplicationKey(ext.url)
+            if (key !in preparedSubtitleKeys && seenSubLabels.add(ext.label.lowercase(Locale.US))) {
+                subtitleList += TrackChoice(
+                    id = "ext_$idx",
+                    label = ext.label,
+                    groupIndex = -1,
+                    trackIndex = -1,
+                    externalUrl = ext.url
+                )
+            }
+        }
+
+        // Auto-apply pending external subtitle choice once MediaItem re-prepares with tracks
+        val pendingLabel = pendingSelectSubtitleLabel
+        if (pendingLabel != null) {
+            val match = subtitleList.firstOrNull {
+                it.groupIndex >= 0 && it.label.equals(pendingLabel, ignoreCase = true)
+            }
+            if (match != null) {
+                pendingSelectSubtitleLabel = null
+                val group = tracks.groups.getOrNull(match.groupIndex)
+                val selector = trackSelector
+                if (group != null && selector != null) {
+                    selector.setParameters(
+                        selector.buildUponParameters()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, match.trackIndex))
+                            .build()
+                    )
+                    selectedSub = match.id
                 }
             }
         }
@@ -456,6 +625,18 @@ class NativeVideoPlayerController(private val context: Context) {
             subtitleChoices = subtitleList,
             selectedSubtitleId = validSubId
         )
+    }
+
+    private fun deriveKindLabel(stream: DetectedStream): String {
+        val m = stream.mimeType.orEmpty().lowercase(Locale.US)
+        return when {
+            m.contains("mpegurl") -> "HLS"
+            m.contains("dash") -> "DASH"
+            m.contains("matroska") -> "MKV"
+            m.contains("webm") -> "WEBM"
+            m.startsWith("video/") -> "MP4"
+            else -> ""
+        }
     }
 
     companion object {

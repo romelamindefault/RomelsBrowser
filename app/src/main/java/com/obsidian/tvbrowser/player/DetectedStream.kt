@@ -7,3 +7,25 @@ data class DetectedStream(
     val pageUrl: String = "",
     val title: String = ""
 )
+
+data class ExternalSubtitleTrack(
+    val url: String,
+    val label: String,
+    val language: String = "",
+    val mimeType: String = "text/vtt",
+    val headers: Map<String, String> = emptyMap()
+)
+
+data class WebServerOption(
+    val id: String,
+    val label: String,
+    val isActive: Boolean = false
+)
+
+data class WebPageMediaOptions(
+    val servers: List<WebServerOption> = emptyList(),
+    val hasPrevEpisode: Boolean = false,
+    val hasNextEpisode: Boolean = false,
+    val prevLabel: String = "Prev Ep",
+    val nextLabel: String = "Next Ep"
+)

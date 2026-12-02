@@ -47,8 +47,11 @@ import com.obsidian.tvbrowser.gecko.BrowserTabState
 import com.obsidian.tvbrowser.gecko.GeckoEngineManager
 import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.player.DetectedStream
+import com.obsidian.tvbrowser.player.ExternalSubtitleTrack
 import com.obsidian.tvbrowser.player.NativeVideoPlayerController
 import com.obsidian.tvbrowser.player.StreamUrlClassifier
+import com.obsidian.tvbrowser.player.WebPageMediaOptions
+import com.obsidian.tvbrowser.player.WebServerOption
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
@@ -61,6 +64,8 @@ import com.obsidian.tvbrowser.ui.theme.ObsidianTheme
 import com.obsidian.tvbrowser.ui.theme.speedEnter
 import com.obsidian.tvbrowser.ui.theme.speedExit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -82,6 +87,10 @@ class BrowserController {
     var isVideoFullscreen by mutableStateOf(false)
     var activeNativeStream by mutableStateOf<DetectedStream?>(null)
     var lastDetectedStream by mutableStateOf<DetectedStream?>(null)
+    var detectedStreams by mutableStateOf<List<DetectedStream>>(emptyList())
+    var detectedSubtitles by mutableStateOf<List<ExternalSubtitleTrack>>(emptyList())
+    var webMediaOptions by mutableStateOf(WebPageMediaOptions())
+    var isAwaitingServerSwitch by mutableStateOf(false)
 
     var activeTextExitCallback: (() -> Unit)? = null
     var nativePlayerKeyHandler: ((KeyEvent) -> Boolean)? = null
@@ -234,15 +243,27 @@ fun BrowserApp(
     var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
     var rootHasFocus by remember { mutableStateOf(false) }
     var lastBasePageUrl by remember { mutableStateOf("") }
+    var serverSwitchTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    var pendingSwitchStartPosMs by remember { mutableStateOf(0L) }
 
-    fun openNativePlayer(stream: DetectedStream) {
+    fun cancelServerSwitchTimeout() {
+        serverSwitchTimeoutJob?.cancel()
+        serverSwitchTimeoutJob = null
+        controller.isAwaitingServerSwitch = false
+        pendingSwitchStartPosMs = 0L
+        nativePlayerController.setSwitchingServer(null)
+    }
+
+    fun openNativePlayer(stream: DetectedStream, startPositionMs: Long = 0L) {
         val host = controller.nativePlayerHost ?: return
         val tabTitle = tabManager.getActiveTabState()?.title?.takeIf {
             it.isNotBlank() && it != "New Tab"
         }.orEmpty()
         val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
 
+        cancelServerSwitchTimeout()
         GeckoEngineManager.pausePageMedia()
+        GeckoEngineManager.scanPageControls()
         controller.showOverlay = false
         controller.showFavoritesModal = false
         controller.showAddFavorite = false
@@ -253,10 +274,64 @@ fun BrowserApp(
         controller.cursorLayout?.visibility = View.GONE
         host.visibility = View.VISIBLE
         controller.activeNativeStream = enriched
-        nativePlayerController.attachAndPlay(host, enriched)
+        nativePlayerController.attachAndPlay(
+            host = host,
+            stream = enriched,
+            externalSubtitles = controller.detectedSubtitles,
+            startPositionMs = startPositionMs
+        )
+    }
+
+    fun switchWebServer(option: WebServerOption) {
+        cancelServerSwitchTimeout()
+        pendingSwitchStartPosMs = nativePlayerState.positionMs.coerceAtLeast(0L)
+        controller.isAwaitingServerSwitch = true
+        nativePlayerController.setSwitchingServer(option.label)
+        controller.webMediaOptions = controller.webMediaOptions.copy(
+            servers = controller.webMediaOptions.servers.map {
+                it.copy(isActive = it.id == option.id)
+            }
+        )
+        // Temporarily re-enable active session (with cursorLayout still hidden) so webpage server JS runs
+        tabManager.getActiveSession()?.setActive(true)
+        GeckoEngineManager.clickPageServer(option.id)
+
+        serverSwitchTimeoutJob = scope.launch {
+            delay(12_000L)
+            if (controller.isAwaitingServerSwitch) {
+                cancelServerSwitchTimeout()
+                if (controller.isNativePlayerActive) {
+                    tabManager.getActiveSession()?.setActive(false)
+                }
+            }
+        }
+    }
+
+    fun switchWebEpisode(direction: String) {
+        val label = if (direction == "prev") controller.webMediaOptions.prevLabel else controller.webMediaOptions.nextLabel
+        cancelServerSwitchTimeout()
+        pendingSwitchStartPosMs = 0L
+        controller.isAwaitingServerSwitch = true
+        controller.detectedStreams = emptyList()
+        controller.detectedSubtitles = emptyList()
+        controller.dismissedStreamKeys.clear()
+        nativePlayerController.setSwitchingServer(label)
+        tabManager.getActiveSession()?.setActive(true)
+        GeckoEngineManager.clickPageEpisode(direction)
+
+        serverSwitchTimeoutJob = scope.launch {
+            delay(12_000L)
+            if (controller.isAwaitingServerSwitch) {
+                cancelServerSwitchTimeout()
+                if (controller.isNativePlayerActive) {
+                    tabManager.getActiveSession()?.setActive(false)
+                }
+            }
+        }
     }
 
     fun closeNativePlayer(markDismissed: Boolean = true) {
+        cancelServerSwitchTimeout()
         val current = controller.activeNativeStream
         if (markDismissed && current != null) {
             controller.dismissedStreamKeys += StreamUrlClassifier.deduplicationKey(current.url)
@@ -268,14 +343,22 @@ fun BrowserApp(
         tabManager.getActiveSession()?.setActive(true)
     }
 
+    fun clearPageMediaState() {
+        cancelServerSwitchTimeout()
+        controller.lastDetectedStream = null
+        controller.detectedStreams = emptyList()
+        controller.detectedSubtitles = emptyList()
+        controller.webMediaOptions = WebPageMediaOptions()
+        controller.dismissedStreamKeys.clear()
+    }
+
     fun navigateTo(rawInput: String) {
         val target = UrlUtils.adaptUrlForViewMode(
             UrlUtils.resolveInputToUrl(rawInput, settings.searchEngine),
             settings.viewMode
         )
         closeNativePlayer(markDismissed = false)
-        controller.lastDetectedStream = null
-        controller.dismissedStreamKeys.clear()
+        clearPageMediaState()
         controller.isHomeScreen = false
         controller.showOverlay = false
         controller.showFavoritesModal = false
@@ -298,8 +381,9 @@ fun BrowserApp(
         val baseUrl = currentUrl.substringBefore('#')
         if (baseUrl != lastBasePageUrl) {
             lastBasePageUrl = baseUrl
-            controller.lastDetectedStream = null
-            controller.dismissedStreamKeys.clear()
+            if (!controller.isAwaitingServerSwitch) {
+                clearPageMediaState()
+            }
         }
     }
 
@@ -311,19 +395,62 @@ fun BrowserApp(
             val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
             controller.lastDetectedStream = enriched
 
-            if (latestNativePlayerEnabled &&
+            val key = StreamUrlClassifier.deduplicationKey(enriched.url)
+            if (controller.detectedStreams.none { StreamUrlClassifier.deduplicationKey(it.url) == key }) {
+                controller.detectedStreams = controller.detectedStreams + enriched
+            }
+
+            val currentActiveKey = controller.activeNativeStream?.let {
+                StreamUrlClassifier.deduplicationKey(it.url)
+            }
+            if (controller.isAwaitingServerSwitch && key != currentActiveKey) {
+                val resumeMs = pendingSwitchStartPosMs
+                openNativePlayer(enriched, startPositionMs = resumeMs)
+            } else if (latestNativePlayerEnabled &&
                 !controller.isHomeScreen &&
                 !controller.isNativePlayerActive &&
-                !controller.hasAnyModalOpen
+                !controller.hasAnyModalOpen &&
+                key !in controller.dismissedStreamKeys
             ) {
-                val key = StreamUrlClassifier.deduplicationKey(enriched.url)
-                if (key !in controller.dismissedStreamKeys) {
-                    openNativePlayer(enriched)
+                openNativePlayer(enriched)
+            }
+        }
+
+        GeckoEngineManager.onSubtitleDetected = { track ->
+            val key = StreamUrlClassifier.deduplicationKey(track.url)
+            if (controller.detectedSubtitles.none { StreamUrlClassifier.deduplicationKey(it.url) == key }) {
+                val updated = controller.detectedSubtitles + track
+                controller.detectedSubtitles = updated
+                if (controller.isNativePlayerActive) {
+                    nativePlayerController.updateExternalSubtitles(updated)
                 }
             }
         }
+
+        GeckoEngineManager.onPageOptionsDetected = { incoming ->
+            val prev = controller.webMediaOptions
+            val mergedServers = buildList {
+                val seen = HashSet<String>()
+                for (srv in incoming.servers) {
+                    if (seen.add(srv.label.lowercase())) add(srv)
+                }
+                for (srv in prev.servers) {
+                    if (seen.add(srv.label.lowercase())) add(srv)
+                }
+            }
+            controller.webMediaOptions = WebPageMediaOptions(
+                servers = mergedServers,
+                hasPrevEpisode = incoming.hasPrevEpisode || prev.hasPrevEpisode,
+                hasNextEpisode = incoming.hasNextEpisode || prev.hasNextEpisode,
+                prevLabel = if (incoming.hasPrevEpisode) incoming.prevLabel else prev.prevLabel,
+                nextLabel = if (incoming.hasNextEpisode) incoming.nextLabel else prev.nextLabel
+            )
+        }
+
         onDispose {
             GeckoEngineManager.onStreamDetected = null
+            GeckoEngineManager.onSubtitleDetected = null
+            GeckoEngineManager.onPageOptionsDetected = null
         }
     }
 
@@ -457,11 +584,20 @@ fun BrowserApp(
             if (controller.isNativePlayerActive) {
                 NativeVideoPlayerOverlay(
                     uiState = nativePlayerState,
+                    webOptions = controller.webMediaOptions,
+                    detectedStreams = controller.detectedStreams,
+                    activeStreamUrl = controller.activeNativeStream?.url.orEmpty(),
                     onTogglePlayPause = { nativePlayerController.togglePlayPause() },
                     onSeekBy = { delta -> nativePlayerController.seekBy(delta) },
                     onSelectQuality = { id -> nativePlayerController.selectQuality(id) },
                     onSelectAudio = { id -> nativePlayerController.selectAudio(id) },
                     onSelectSubtitle = { id -> nativePlayerController.selectSubtitle(id) },
+                    onCycleSubtitleSize = { nativePlayerController.cycleSubtitleSize() },
+                    onSelectWebServer = { srv -> switchWebServer(srv) },
+                    onSelectDetectedStream = { st ->
+                        openNativePlayer(st, startPositionMs = nativePlayerState.positionMs.coerceAtLeast(0L))
+                    },
+                    onSelectEpisode = { dir -> switchWebEpisode(dir) },
                     onCycleSpeed = { nativePlayerController.cycleSpeed() },
                     onCycleAspectRatio = { nativePlayerController.cycleAspectRatio() },
                     onToggleMute = { nativePlayerController.toggleMute() },

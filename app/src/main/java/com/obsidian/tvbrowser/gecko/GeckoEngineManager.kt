@@ -10,7 +10,10 @@ import com.obsidian.tvbrowser.adblock.SurrogateType
 import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.model.BrowserSettings
 import com.obsidian.tvbrowser.player.DetectedStream
+import com.obsidian.tvbrowser.player.ExternalSubtitleTrack
 import com.obsidian.tvbrowser.player.StreamUrlClassifier
+import com.obsidian.tvbrowser.player.WebPageMediaOptions
+import com.obsidian.tvbrowser.player.WebServerOption
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.ContentBlocking
@@ -63,6 +66,12 @@ object GeckoEngineManager {
 
     @Volatile
     var onStreamDetected: ((DetectedStream) -> Unit)? = null
+
+    @Volatile
+    var onSubtitleDetected: ((ExternalSubtitleTrack) -> Unit)? = null
+
+    @Volatile
+    var onPageOptionsDetected: ((WebPageMediaOptions) -> Unit)? = null
 
     private val requestSeq = AtomicInteger(1)
     private val scrollCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
@@ -119,12 +128,12 @@ object GeckoEngineManager {
         val rt = runtime ?: return
         val cb = rt.settings.contentBlocking
         if (adblockEnabled) {
-            cb.setAntiTracking(ContentBlocking.AntiTracking.STRICT)
-            cb.setEnhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
-            cb.setCookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
-            cb.setStrictSocialTrackingProtection(true)
-            cb.setCookiePurging(true)
-            cb.setQueryParameterStrippingEnabled(true)
+            cb.setAntiTracking(ContentBlocking.AntiTracking.DEFAULT)
+            cb.setEnhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
+            cb.setCookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
+            cb.setStrictSocialTrackingProtection(false)
+            cb.setCookiePurging(false)
+            cb.setQueryParameterStrippingEnabled(false)
             cb.setSafeBrowsing(ContentBlocking.SafeBrowsing.NONE)
         } else {
             cb.setAntiTracking(ContentBlocking.AntiTracking.NONE)
@@ -208,11 +217,43 @@ object GeckoEngineManager {
     }
 
     fun pausePageMedia() {
+        postSimplePortCommand("pausePageMedia")
+    }
+
+    fun scanPageControls() {
+        postSimplePortCommand("scanPageControls")
+    }
+
+    fun clickPageServer(serverId: String) {
         mainHandler.post {
             val port = activePort ?: return@post
             runCatching {
                 port.postMessage(JSONObject().apply {
-                    put("type", "pausePageMedia")
+                    put("type", "clickPageServer")
+                    put("serverId", serverId)
+                })
+            }
+        }
+    }
+
+    fun clickPageEpisode(direction: String) {
+        mainHandler.post {
+            val port = activePort ?: return@post
+            runCatching {
+                port.postMessage(JSONObject().apply {
+                    put("type", "clickPageEpisode")
+                    put("direction", direction)
+                })
+            }
+        }
+    }
+
+    private fun postSimplePortCommand(type: String) {
+        mainHandler.post {
+            val port = activePort ?: return@post
+            runCatching {
+                port.postMessage(JSONObject().apply {
+                    put("type", type)
                 })
             }
         }
@@ -221,22 +262,22 @@ object GeckoEngineManager {
     private fun buildContentBlockingSettings(enabled: Boolean): ContentBlocking.Settings {
         return ContentBlocking.Settings.Builder()
             .antiTracking(
-                if (enabled) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.NONE
+                if (enabled) ContentBlocking.AntiTracking.DEFAULT else ContentBlocking.AntiTracking.NONE
             )
             .enhancedTrackingProtectionLevel(
-                if (enabled) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.NONE
+                if (enabled) ContentBlocking.EtpLevel.DEFAULT else ContentBlocking.EtpLevel.NONE
             )
             .cookieBehavior(
                 if (enabled) {
-                    ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+                    ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS
                 } else {
                     ContentBlocking.CookieBehavior.ACCEPT_ALL
                 }
             )
             .safeBrowsing(ContentBlocking.SafeBrowsing.NONE)
-            .strictSocialTrackingProtection(enabled)
-            .cookiePurging(enabled)
-            .queryParameterStrippingEnabled(enabled)
+            .strictSocialTrackingProtection(false)
+            .cookiePurging(false)
+            .queryParameterStrippingEnabled(false)
             .build()
     }
 
@@ -304,7 +345,8 @@ object GeckoEngineManager {
                                 }
                             }
 
-                            "streamDetected" -> {
+                            "streamDetected",
+                            "pageVideoStreamDetected" -> {
                                 val rawUrl = obj.optString("url")
                                 if (rawUrl.isNotBlank()) {
                                     val mime = obj.optString("mimeType").takeIf { it.isNotBlank() }
@@ -317,17 +359,7 @@ object GeckoEngineManager {
                                         statusCode = status
                                     )
                                     if (classified != null) {
-                                        val headersObj = obj.optJSONObject("headers")
-                                        val headerMap = buildMap {
-                                            if (headersObj != null) {
-                                                val keys = headersObj.keys()
-                                                while (keys.hasNext()) {
-                                                    val k = keys.next()
-                                                    val v = headersObj.optString(k)
-                                                    if (v.isNotBlank()) put(k, v)
-                                                }
-                                            }
-                                        }
+                                        val headerMap = parseHeadersJson(obj.optJSONObject("headers"))
                                         val pageUrl = obj.optString("pageUrl")
                                         val stream = DetectedStream(
                                             url = rawUrl,
@@ -339,6 +371,87 @@ object GeckoEngineManager {
                                             onStreamDetected?.invoke(stream)
                                         }
                                     }
+                                }
+                            }
+
+                            "subtitleDetected" -> {
+                                val rawUrl = obj.optString("url")
+                                if (rawUrl.isNotBlank()) {
+                                    val mime = obj.optString("mimeType").takeIf { it.isNotBlank() }
+                                    val classified = StreamUrlClassifier.classifySubtitle(
+                                        url = rawUrl,
+                                        responseContentType = mime
+                                    )
+                                    if (classified != null) {
+                                        val headerMap = parseHeadersJson(obj.optJSONObject("headers"))
+                                        val track = ExternalSubtitleTrack(
+                                            url = rawUrl,
+                                            label = classified.inferredLabel,
+                                            language = classified.inferredLang,
+                                            mimeType = classified.mimeType,
+                                            headers = headerMap
+                                        )
+                                        mainHandler.post {
+                                            onSubtitleDetected?.invoke(track)
+                                        }
+                                    }
+                                }
+                            }
+
+                            "pageSubtitlesDetected" -> {
+                                val arr = obj.optJSONArray("tracks") ?: return
+                                for (i in 0 until arr.length()) {
+                                    val t = arr.optJSONObject(i) ?: continue
+                                    val rawUrl = t.optString("url")
+                                    if (rawUrl.isBlank()) continue
+                                    val explicitLabel = t.optString("label").takeIf { it.isNotBlank() }
+                                    val explicitLang = t.optString("language").takeIf { it.isNotBlank() }
+                                    val classified = StreamUrlClassifier.classifySubtitle(
+                                        url = rawUrl,
+                                        explicitLabel = explicitLabel,
+                                        explicitLang = explicitLang
+                                    ) ?: continue
+                                    val track = ExternalSubtitleTrack(
+                                        url = rawUrl,
+                                        label = classified.inferredLabel,
+                                        language = classified.inferredLang,
+                                        mimeType = classified.mimeType
+                                    )
+                                    mainHandler.post {
+                                        onSubtitleDetected?.invoke(track)
+                                    }
+                                }
+                            }
+
+                            "pageControlsDetected" -> {
+                                val srvArr = obj.optJSONArray("servers")
+                                val servers = buildList {
+                                    if (srvArr != null) {
+                                        for (i in 0 until srvArr.length()) {
+                                            val s = srvArr.optJSONObject(i) ?: continue
+                                            val id = s.optString("id")
+                                            val label = s.optString("label")
+                                            if (id.isNotBlank() && label.isNotBlank()) {
+                                                add(
+                                                    WebServerOption(
+                                                        id = id,
+                                                        label = label,
+                                                        isActive = s.optBoolean("isActive", false)
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                val options = WebPageMediaOptions(
+                                    servers = servers,
+                                    hasPrevEpisode = obj.optBoolean("hasPrevEpisode", false),
+                                    hasNextEpisode = obj.optBoolean("hasNextEpisode", false),
+                                    prevLabel = obj.optString("prevLabel").ifBlank { "Prev Ep" },
+                                    nextLabel = obj.optString("nextLabel").ifBlank { "Next Ep" }
+                                )
+                                mainHandler.post {
+                                    onPageOptionsDetected?.invoke(options)
                                 }
                             }
                         }
@@ -364,6 +477,17 @@ object GeckoEngineManager {
             )
     }
 
+    private fun parseHeadersJson(headersObj: JSONObject?): Map<String, String> = buildMap {
+        if (headersObj != null) {
+            val keys = headersObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = headersObj.optString(k)
+                if (v.isNotBlank()) put(k, v)
+            }
+        }
+    }
+
     private fun syncRulesAndConfigToExtension() {
         val port = activePort ?: return
         val engine = adblockEngineRef
@@ -376,11 +500,13 @@ object GeckoEngineManager {
             val blockedArr = JSONArray()
             val allowedArr = JSONArray()
             val patternArr = JSONArray()
+            val allowedPatternArr = JSONArray()
 
             if (rules != null) {
                 for (d in rules.blockedDomains) blockedArr.put(d)
                 for (d in rules.allowedDomains) allowedArr.put(d)
                 for (p in rules.blockedPatterns) patternArr.put(p)
+                for (p in rules.allowedPatterns) allowedPatternArr.put(p)
             }
 
             val payload = JSONObject().apply {
@@ -393,6 +519,7 @@ object GeckoEngineManager {
                 put("blockedDomains", blockedArr)
                 put("allowedDomains", allowedArr)
                 put("blockedPatterns", patternArr)
+                put("allowedPatterns", allowedPatternArr)
             }
 
             mainHandler.post {

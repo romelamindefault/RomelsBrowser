@@ -52,8 +52,13 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.obsidian.tvbrowser.browser.UrlUtils
+import com.obsidian.tvbrowser.player.DetectedStream
 import com.obsidian.tvbrowser.player.NativePlayerUiState
+import com.obsidian.tvbrowser.player.StreamUrlClassifier
 import com.obsidian.tvbrowser.player.TrackChoice
+import com.obsidian.tvbrowser.player.WebPageMediaOptions
+import com.obsidian.tvbrowser.player.WebServerOption
 import com.obsidian.tvbrowser.ui.theme.LocalSpeedMode
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
 import com.obsidian.tvbrowser.ui.theme.ObsidianIcons
@@ -67,6 +72,7 @@ import java.util.Locale
 
 private enum class PlayerDrawer {
     NONE,
+    SERVERS,
     QUALITY,
     AUDIO,
     SUBTITLES
@@ -75,11 +81,18 @@ private enum class PlayerDrawer {
 @Composable
 fun NativeVideoPlayerOverlay(
     uiState: NativePlayerUiState,
+    webOptions: WebPageMediaOptions,
+    detectedStreams: List<DetectedStream>,
+    activeStreamUrl: String,
     onTogglePlayPause: () -> Unit,
     onSeekBy: (Long) -> Unit,
     onSelectQuality: (String) -> Unit,
     onSelectAudio: (String) -> Unit,
     onSelectSubtitle: (String) -> Unit,
+    onCycleSubtitleSize: () -> Unit,
+    onSelectWebServer: (WebServerOption) -> Unit,
+    onSelectDetectedStream: (DetectedStream) -> Unit,
+    onSelectEpisode: (String) -> Unit,
     onCycleSpeed: () -> Unit,
     onCycleAspectRatio: () -> Unit,
     onToggleMute: () -> Unit,
@@ -107,10 +120,19 @@ fun NativeVideoPlayerOverlay(
     val retryFocus = remember { FocusRequester() }
     val drawerFirstFocus = remember { FocusRequester() }
 
-    LaunchedEffect(hudVisible, uiState.isPlaying, uiState.isBuffering, uiState.errorMessage, activeDrawer, interactionTick) {
+    LaunchedEffect(
+        hudVisible,
+        uiState.isPlaying,
+        uiState.isBuffering,
+        uiState.isSwitchingServer,
+        uiState.errorMessage,
+        activeDrawer,
+        interactionTick
+    ) {
         if (hudVisible &&
             uiState.isPlaying &&
             !uiState.isBuffering &&
+            !uiState.isSwitchingServer &&
             uiState.errorMessage == null &&
             activeDrawer == PlayerDrawer.NONE
         ) {
@@ -287,20 +309,25 @@ fun NativeVideoPlayerOverlay(
             }
         }
 
-        // Subtle buffering indicator pill (kept minimal so HW SurfaceView stays clear)
-        if (uiState.isBuffering && uiState.errorMessage == null) {
+        // Subtle center status pill while switching server or buffering
+        if ((uiState.isSwitchingServer || uiState.isBuffering) && uiState.errorMessage == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 18.dp, vertical = 9.dp)
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
             ) {
+                val statusText = if (uiState.isSwitchingServer) {
+                    "Switching to ${uiState.switchingServerLabel ?: "server"}..."
+                } else {
+                    "Buffering..."
+                }
                 Text(
-                    text = "Buffering...",
-                    color = ObsidianColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
+                    text = statusText,
+                    color = if (uiState.isSwitchingServer) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
@@ -386,10 +413,11 @@ fun NativeVideoPlayerOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
+                        val kindSeg = uiState.streamKindLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                         val resTag = when {
-                            uiState.videoHeight >= 2160 -> "2160p 4K · Hardware Surface"
-                            uiState.videoHeight > 0 -> "${uiState.videoHeight}p · Hardware Surface"
-                            else -> "Hardware Surface · Press Back to Exit"
+                            uiState.videoHeight >= 2160 -> "2160p 4K$kindSeg · Hardware Surface"
+                            uiState.videoHeight > 0 -> "${uiState.videoHeight}p$kindSeg · Hardware Surface"
+                            else -> "Hardware Surface$kindSeg · Press Back to Exit"
                         }
                         Text(
                             text = resTag,
@@ -399,42 +427,46 @@ fun NativeVideoPlayerOverlay(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(16.dp))
-
-                    Surface(
-                        onClick = onExitToWebPlayer,
-                        modifier = Modifier
-                            .height(38.dp)
-                            .focusRequester(webPlayerBtnFocus)
-                            .focusProperties { down = seekBarFocus },
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                        colors = obsidianSurfaceColors(
-                            containerColor = ObsidianColors.SurfaceElevated.copy(alpha = 0.9f),
-                            focusedContainerColor = ObsidianColors.SurfaceFocused
-                        ),
-                        border = obsidianSurfaceBorder(radiusDp = 10)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = ObsidianIcons.Back,
-                                contentDescription = "Back to Web Player",
-                                tint = ObsidianColors.TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "Web Player",
-                                color = ObsidianColors.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                        if (webOptions.hasPrevEpisode) {
+                            PlayerPillButton(
+                                icon = ObsidianIcons.Back,
+                                label = webOptions.prevLabel,
+                                highlighted = false,
+                                focusScale = focusScale,
+                                onClick = {
+                                    onSelectEpisode("prev")
+                                    interactionTick++
+                                },
+                                modifier = Modifier.focusProperties { down = seekBarFocus }
                             )
                         }
+                        if (webOptions.hasNextEpisode) {
+                            PlayerPillButton(
+                                icon = ObsidianIcons.Forward,
+                                label = webOptions.nextLabel,
+                                highlighted = false,
+                                focusScale = focusScale,
+                                onClick = {
+                                    onSelectEpisode("next")
+                                    interactionTick++
+                                },
+                                modifier = Modifier.focusProperties { down = seekBarFocus }
+                            )
+                        }
+                        PlayerPillButton(
+                            icon = ObsidianIcons.Back,
+                            label = "Web Player",
+                            highlighted = false,
+                            focusScale = focusScale,
+                            onClick = onExitToWebPlayer,
+                            modifier = Modifier
+                                .focusRequester(webPlayerBtnFocus)
+                                .focusProperties { down = seekBarFocus }
+                        )
                     }
                 }
 
@@ -602,6 +634,30 @@ fun NativeVideoPlayerOverlay(
 
                         Spacer(modifier = Modifier.weight(1f))
 
+                        val serverCount = webOptions.servers.size + detectedStreams.size
+                        if (webOptions.servers.isNotEmpty() || detectedStreams.size > 1) {
+                            val activeSrvLabel = webOptions.servers.firstOrNull { it.isActive }?.label
+                            PlayerPillButton(
+                                icon = ObsidianIcons.ArrowRight,
+                                label = if (!activeSrvLabel.isNullOrBlank()) {
+                                    "Server: $activeSrvLabel"
+                                } else {
+                                    "Servers ($serverCount)"
+                                },
+                                highlighted = activeDrawer == PlayerDrawer.SERVERS,
+                                focusScale = focusScale,
+                                onClick = {
+                                    activeDrawer = if (activeDrawer == PlayerDrawer.SERVERS) {
+                                        PlayerDrawer.NONE
+                                    } else {
+                                        PlayerDrawer.SERVERS
+                                    }
+                                    interactionTick++
+                                },
+                                modifier = Modifier.focusProperties { up = seekBarFocus }
+                            )
+                        }
+
                         val selectedQualityLabel = uiState.qualityChoices
                             .firstOrNull { it.id == uiState.selectedQualityId }
                             ?.label
@@ -645,23 +701,27 @@ fun NativeVideoPlayerOverlay(
                             )
                         }
 
-                        if (uiState.subtitleChoices.size > 1) {
-                            PlayerPillButton(
-                                icon = ObsidianIcons.Captions,
-                                label = if (uiState.selectedSubtitleId == "off") "CC Off" else "CC On",
-                                highlighted = activeDrawer == PlayerDrawer.SUBTITLES || uiState.selectedSubtitleId != "off",
-                                focusScale = focusScale,
-                                onClick = {
-                                    activeDrawer = if (activeDrawer == PlayerDrawer.SUBTITLES) {
-                                        PlayerDrawer.NONE
-                                    } else {
-                                        PlayerDrawer.SUBTITLES
-                                    }
-                                    interactionTick++
-                                },
-                                modifier = Modifier.focusProperties { up = seekBarFocus }
-                            )
+                        val availSubs = (uiState.subtitleChoices.size - 1).coerceAtLeast(0)
+                        val ccLabel = when {
+                            uiState.selectedSubtitleId != "off" -> "CC On"
+                            availSubs > 0 -> "CC ($availSubs)"
+                            else -> "CC"
                         }
+                        PlayerPillButton(
+                            icon = ObsidianIcons.Captions,
+                            label = ccLabel,
+                            highlighted = activeDrawer == PlayerDrawer.SUBTITLES || uiState.selectedSubtitleId != "off",
+                            focusScale = focusScale,
+                            onClick = {
+                                activeDrawer = if (activeDrawer == PlayerDrawer.SUBTITLES) {
+                                    PlayerDrawer.NONE
+                                } else {
+                                    PlayerDrawer.SUBTITLES
+                                }
+                                interactionTick++
+                            },
+                            modifier = Modifier.focusProperties { up = seekBarFocus }
+                        )
 
                         PlayerPillButton(
                             icon = null,
@@ -703,97 +763,170 @@ fun NativeVideoPlayerOverlay(
             }
         }
 
-        // Right-aligned Track Picker Drawer (Quality / Audio / Subtitles)
+        // Right-aligned Options Drawer (Servers & Streams / Quality / Audio / Subtitles & Size)
         if (activeDrawer != PlayerDrawer.NONE) {
-            val (drawerTitle, choices, selectedId, onPick) = when (activeDrawer) {
-                PlayerDrawer.QUALITY -> TrackDrawerSpec(
-                    title = "Video Quality",
-                    choices = uiState.qualityChoices,
-                    selectedId = uiState.selectedQualityId,
-                    onPick = { id ->
-                        onSelectQuality(id)
-                        activeDrawer = PlayerDrawer.NONE
-                    }
-                )
-
-                PlayerDrawer.AUDIO -> TrackDrawerSpec(
-                    title = "Audio Track",
-                    choices = uiState.audioChoices,
-                    selectedId = uiState.selectedAudioId.orEmpty(),
-                    onPick = { id ->
-                        onSelectAudio(id)
-                        activeDrawer = PlayerDrawer.NONE
-                    }
-                )
-
-                PlayerDrawer.SUBTITLES -> TrackDrawerSpec(
-                    title = "Subtitles / CC",
-                    choices = uiState.subtitleChoices,
-                    selectedId = uiState.selectedSubtitleId,
-                    onPick = { id ->
-                        onSelectSubtitle(id)
-                        activeDrawer = PlayerDrawer.NONE
-                    }
-                )
-
-                PlayerDrawer.NONE -> TrackDrawerSpec("", emptyList(), "", {})
-            }
-
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 28.dp)
-                    .widthIn(min = 240.dp, max = 320.dp)
-                    .heightIn(max = 360.dp)
+                    .widthIn(min = 260.dp, max = 350.dp)
+                    .heightIn(max = 400.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(ObsidianColors.Surface.copy(alpha = 0.96f))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = drawerTitle,
-                    color = ObsidianColors.Accent,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(choices, key = { _, c -> c.id }) { idx, choice ->
-                        val isSelected = choice.id == selectedId
-                        Surface(
-                            onClick = { onPick(choice.id) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier),
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                            scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
-                            colors = obsidianSurfaceColors(
-                                containerColor = if (isSelected) ObsidianColors.Accent.copy(alpha = 0.18f) else ObsidianColors.SurfaceElevated,
-                                focusedContainerColor = ObsidianColors.SurfaceFocused
-                            ),
-                            border = obsidianSurfaceBorder(
-                                focusedColor = ObsidianColors.FocusRing,
-                                defaultColor = if (isSelected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
-                                radiusDp = 10
+                when (activeDrawer) {
+                    PlayerDrawer.SERVERS -> {
+                        Text(
+                            text = "Servers & Streams",
+                            color = ObsidianColors.Accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val activeKey = StreamUrlClassifier.deduplicationKey(activeStreamUrl)
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (webOptions.servers.isNotEmpty()) {
+                                item(key = "hdr_page_srv") {
+                                    Text(
+                                        text = "PAGE SERVERS",
+                                        color = ObsidianColors.TextMuted,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                itemsIndexed(webOptions.servers, key = { idx, s -> "psrv_${idx}_${s.id}" }) { idx, srv ->
+                                    DrawerOptionRow(
+                                        label = srv.label,
+                                        selected = srv.isActive,
+                                        focusScale = focusScale,
+                                        onClick = {
+                                            activeDrawer = PlayerDrawer.NONE
+                                            onSelectWebServer(srv)
+                                        },
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier
+                                    )
+                                }
+                            }
+                            if (detectedStreams.isNotEmpty()) {
+                                item(key = "hdr_det_streams") {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "CAPTURED STREAMS",
+                                        color = ObsidianColors.TextMuted,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                itemsIndexed(detectedStreams, key = { idx, st -> "dstr_${idx}_${st.url}" }) { idx, stream ->
+                                    val isCur = StreamUrlClassifier.deduplicationKey(stream.url) == activeKey
+                                    val host = UrlUtils.displayHost(stream.url)
+                                    val kind = when {
+                                        stream.mimeType?.contains("mpegurl", true) == true -> "HLS"
+                                        stream.mimeType?.contains("dash", true) == true -> "DASH"
+                                        else -> "VIDEO"
+                                    }
+                                    DrawerOptionRow(
+                                        label = "Stream ${idx + 1} · $kind ($host)",
+                                        selected = isCur,
+                                        focusScale = focusScale,
+                                        onClick = {
+                                            activeDrawer = PlayerDrawer.NONE
+                                            onSelectDetectedStream(stream)
+                                        },
+                                        modifier = if (webOptions.servers.isEmpty() && idx == 0) {
+                                            Modifier.focusRequester(drawerFirstFocus)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    PlayerDrawer.SUBTITLES -> {
+                        Text(
+                            text = "Subtitles / Closed Captions",
+                            color = ObsidianColors.Accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        DrawerOptionRow(
+                            label = "Caption Size: ${uiState.subtitleSize.label}",
+                            selected = false,
+                            focusScale = focusScale,
+                            onClick = {
+                                onCycleSubtitleSize()
+                                interactionTick++
+                            },
+                            modifier = Modifier.focusRequester(drawerFirstFocus)
+                        )
+                        if (uiState.subtitleChoices.size <= 1) {
+                            Text(
+                                text = "No external or embedded captions found on this stream yet.",
+                                color = ObsidianColors.TextMuted,
+                                fontSize = 11.sp
                             )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = choice.label,
-                                    color = if (isSelected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                        }
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            itemsIndexed(uiState.subtitleChoices, key = { _, c -> c.id }) { _, choice ->
+                                DrawerOptionRow(
+                                    label = choice.label,
+                                    selected = choice.id == uiState.selectedSubtitleId,
+                                    focusScale = focusScale,
+                                    onClick = {
+                                        onSelectSubtitle(choice.id)
+                                        activeDrawer = PlayerDrawer.NONE
+                                    }
                                 )
                             }
                         }
                     }
+
+                    PlayerDrawer.QUALITY,
+                    PlayerDrawer.AUDIO -> {
+                        val (drawerTitle, choices, selectedId, onPick) = if (activeDrawer == PlayerDrawer.QUALITY) {
+                            TrackDrawerSpec(
+                                title = "Video Quality",
+                                choices = uiState.qualityChoices,
+                                selectedId = uiState.selectedQualityId,
+                                onPick = { id ->
+                                    onSelectQuality(id)
+                                    activeDrawer = PlayerDrawer.NONE
+                                }
+                            )
+                        } else {
+                            TrackDrawerSpec(
+                                title = "Audio Track",
+                                choices = uiState.audioChoices,
+                                selectedId = uiState.selectedAudioId.orEmpty(),
+                                onPick = { id ->
+                                    onSelectAudio(id)
+                                    activeDrawer = PlayerDrawer.NONE
+                                }
+                            )
+                        }
+                        Text(
+                            text = drawerTitle,
+                            color = ObsidianColors.Accent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            itemsIndexed(choices, key = { _, c -> c.id }) { idx, choice ->
+                                DrawerOptionRow(
+                                    label = choice.label,
+                                    selected = choice.id == selectedId,
+                                    focusScale = focusScale,
+                                    onClick = { onPick(choice.id) },
+                                    modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier
+                                )
+                            }
+                        }
+                    }
+
+                    PlayerDrawer.NONE -> Unit
                 }
             }
         }
@@ -806,6 +939,48 @@ private data class TrackDrawerSpec(
     val selectedId: String,
     val onPick: (String) -> Unit
 )
+
+@Composable
+private fun DrawerOptionRow(
+    label: String,
+    selected: Boolean,
+    focusScale: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+        colors = obsidianSurfaceColors(
+            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.18f) else ObsidianColors.SurfaceElevated,
+            focusedContainerColor = ObsidianColors.SurfaceFocused
+        ),
+        border = obsidianSurfaceBorder(
+            focusedColor = ObsidianColors.FocusRing,
+            defaultColor = if (selected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
+            radiusDp = 10
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = if (selected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
 
 @Composable
 private fun PlayerIconButton(

@@ -104,7 +104,8 @@ class AdblockEngine(private val repository: AdblockRepository) {
         return ExtensionShieldsRules(
             blockedDomains = snap.exportedBlockedDomains,
             allowedDomains = snap.exportedAllowedDomains,
-            blockedPatterns = snap.blockedPatterns.take(1500)
+            blockedPatterns = snap.blockedPatterns.take(1500),
+            allowedPatterns = snap.allowedPatterns.take(1000)
         )
     }
 

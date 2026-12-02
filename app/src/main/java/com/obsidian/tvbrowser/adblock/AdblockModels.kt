@@ -46,7 +46,8 @@ data class AdblockDecision(
 data class ExtensionShieldsRules(
     val blockedDomains: List<String>,
     val allowedDomains: List<String>,
-    val blockedPatterns: List<String>
+    val blockedPatterns: List<String>,
+    val allowedPatterns: List<String> = emptyList()
 )
 
 class AdblockSnapshot(

@@ -1,10 +1,13 @@
 package com.obsidian.tvbrowser.player
 
 import java.net.URI
+import java.util.Locale
 
 /**
- * Pure JVM classifier for intercepted media responses (HLS, DASH, and full progressive videos).
- * Filters out YouTube/GoogleVideo, media segments (.ts/.m4s), tiny hover previews (<2 MB), and ads.
+ * Pure JVM classifier for intercepted media responses (HLS, DASH, and full progressive videos)
+ * and external webpage subtitle tracks (.vtt, .srt, .ass, .ttml).
+ * Filters out YouTube/GoogleVideo, media segments (.ts/.m4s), tiny hover previews (<2 MB),
+ * storyboard thumbnail VTTs, and ad/tracker requests.
  */
 object StreamUrlClassifier {
 
@@ -17,6 +20,12 @@ object StreamUrlClassifier {
     data class ClassificationResult(
         val kind: StreamKind,
         val mimeType: String
+    )
+
+    data class SubtitleClassification(
+        val mimeType: String,
+        val inferredLabel: String,
+        val inferredLang: String
     )
 
     private const val MIN_PROGRESSIVE_BYTES = 2_000_000L
@@ -47,6 +56,10 @@ object StreamUrlClassifier {
         ".m4s",
         ".vtt",
         ".srt",
+        ".ass",
+        ".ssa",
+        ".ttml",
+        ".dfxp",
         ".key",
         ".png",
         ".jpg",
@@ -61,6 +74,63 @@ object StreamUrlClassifier {
         ".woff2"
     )
 
+    private val nonCaptionVttHints = listOf(
+        "thumb",
+        "sprite",
+        "storyboard",
+        "trickplay",
+        "preview",
+        "seek",
+        "vtt_thumbs",
+        ".bif"
+    )
+
+    private val languageTokenMap = mapOf(
+        "en" to ("en" to "English"),
+        "eng" to ("en" to "English"),
+        "english" to ("en" to "English"),
+        "es" to ("es" to "Spanish"),
+        "spa" to ("es" to "Spanish"),
+        "spanish" to ("es" to "Spanish"),
+        "lat" to ("es" to "Spanish"),
+        "fr" to ("fr" to "French"),
+        "fre" to ("fr" to "French"),
+        "fra" to ("fr" to "French"),
+        "french" to ("fr" to "French"),
+        "de" to ("de" to "German"),
+        "ger" to ("de" to "German"),
+        "deu" to ("de" to "German"),
+        "german" to ("de" to "German"),
+        "ar" to ("ar" to "Arabic"),
+        "ara" to ("ar" to "Arabic"),
+        "arabic" to ("ar" to "Arabic"),
+        "hi" to ("hi" to "Hindi"),
+        "hin" to ("hi" to "Hindi"),
+        "hindi" to ("hi" to "Hindi"),
+        "pt" to ("pt" to "Portuguese"),
+        "por" to ("pt" to "Portuguese"),
+        "portuguese" to ("pt" to "Portuguese"),
+        "ja" to ("ja" to "Japanese"),
+        "jpn" to ("ja" to "Japanese"),
+        "japanese" to ("ja" to "Japanese"),
+        "ko" to ("ko" to "Korean"),
+        "kor" to ("ko" to "Korean"),
+        "korean" to ("ko" to "Korean"),
+        "zh" to ("zh" to "Chinese"),
+        "chi" to ("zh" to "Chinese"),
+        "zho" to ("zh" to "Chinese"),
+        "chinese" to ("zh" to "Chinese"),
+        "it" to ("it" to "Italian"),
+        "ita" to ("it" to "Italian"),
+        "italian" to ("it" to "Italian"),
+        "ru" to ("ru" to "Russian"),
+        "rus" to ("ru" to "Russian"),
+        "russian" to ("ru" to "Russian"),
+        "tr" to ("tr" to "Turkish"),
+        "tur" to ("tr" to "Turkish"),
+        "turkish" to ("tr" to "Turkish")
+    )
+
     fun classify(
         url: String,
         responseContentType: String? = null,
@@ -72,13 +142,13 @@ object StreamUrlClassifier {
         }
 
         val trimmed = url.trim()
-        val lower = trimmed.lowercase()
+        val lower = trimmed.lowercase(Locale.US)
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             return null
         }
 
         val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return null
-        val host = parsed.host?.lowercase()?.trimEnd('.') ?: return null
+        val host = parsed.host?.lowercase(Locale.US)?.trimEnd('.') ?: return null
         if (isExcludedHost(host)) {
             return null
         }
@@ -87,7 +157,7 @@ object StreamUrlClassifier {
             return null
         }
 
-        val path = (parsed.path ?: "").lowercase()
+        val path = (parsed.path ?: "").lowercase(Locale.US)
         if (ignoredExtensions.any { path.endsWith(it) }) {
             return null
         }
@@ -95,16 +165,23 @@ object StreamUrlClassifier {
         val rawMime = responseContentType
             ?.substringBefore(';')
             ?.trim()
-            ?.lowercase()
+            ?.lowercase(Locale.US)
             .orEmpty()
 
-        // 1. HLS playlists (.m3u8 or mpegurl)
-        if (path.endsWith(".m3u8") || rawMime.contains("mpegurl")) {
+        val lowerNoFrag = lower.substringBefore('#')
+        // 1. HLS playlists (.m3u8 on path or embedded inside proxy query URLs, or mpegurl MIME)
+        if (path.endsWith(".m3u8") ||
+            containsPlaylistMarker(lowerNoFrag, ".m3u8") ||
+            rawMime.contains("mpegurl")
+        ) {
             return ClassificationResult(StreamKind.HLS, "application/x-mpegURL")
         }
 
-        // 2. DASH manifests (.mpd or dash+xml)
-        if (path.endsWith(".mpd") || rawMime.contains("dash+xml")) {
+        // 2. DASH manifests (.mpd on path or inside proxy query URLs, or dash+xml MIME)
+        if (path.endsWith(".mpd") ||
+            containsPlaylistMarker(lowerNoFrag, ".mpd") ||
+            rawMime.contains("dash+xml")
+        ) {
             return ClassificationResult(StreamKind.DASH, "application/dash+xml")
         }
 
@@ -135,16 +212,98 @@ object StreamUrlClassifier {
         return null
     }
 
+    fun classifySubtitle(
+        url: String,
+        responseContentType: String? = null,
+        explicitLabel: String? = null,
+        explicitLang: String? = null
+    ): SubtitleClassification? {
+        val trimmed = url.trim()
+        val lower = trimmed.lowercase(Locale.US)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return null
+        }
+
+        val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val host = parsed.host?.lowercase(Locale.US)?.trimEnd('.') ?: return null
+        if (isExcludedHost(host)) {
+            return null
+        }
+
+        if (nonCaptionVttHints.any { lower.contains(it) }) {
+            return null
+        }
+
+        val path = (parsed.path ?: "").lowercase(Locale.US)
+        val rawMime = responseContentType
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.US)
+            .orEmpty()
+
+        val mime = when {
+            path.endsWith(".vtt") || containsPlaylistMarker(lower, ".vtt") || rawMime == "text/vtt" -> "text/vtt"
+            path.endsWith(".srt") || containsPlaylistMarker(lower, ".srt") || rawMime.contains("subrip") || rawMime == "text/srt" -> "application/x-subrip"
+            path.endsWith(".ass") || path.endsWith(".ssa") || rawMime.contains("x-ssa") -> "text/x-ssa"
+            path.endsWith(".ttml") || path.endsWith(".dfxp") || rawMime.contains("ttml+xml") -> "application/ttml+xml"
+            else -> return null
+        }
+
+        val cleanExplicitLang = explicitLang?.trim()?.lowercase(Locale.US).orEmpty()
+        val mappedFromExplicit = languageTokenMap[cleanExplicitLang]
+        val inferredPair = mappedFromExplicit ?: inferLanguageFromUrl(path)
+        val langCode = cleanExplicitLang.ifBlank { inferredPair?.first ?: "" }
+        val cleanExplicitLabel = explicitLabel?.trim()?.takeIf { it.isNotBlank() }
+        val label = cleanExplicitLabel
+            ?: inferredPair?.second
+            ?: deriveFallbackSubtitleLabel(parsed.path.orEmpty())
+
+        return SubtitleClassification(
+            mimeType = mime,
+            inferredLabel = label,
+            inferredLang = langCode
+        )
+    }
+
     fun deduplicationKey(url: String): String {
         val parsed = runCatching { URI(url.trim()) }.getOrNull()
         if (parsed != null && !parsed.scheme.isNullOrBlank() && !parsed.host.isNullOrBlank()) {
-            val scheme = parsed.scheme.lowercase()
-            val host = parsed.host.lowercase()
+            val scheme = parsed.scheme.lowercase(Locale.US)
+            val host = parsed.host.lowercase(Locale.US)
             val port = if (parsed.port > 0) ":${parsed.port}" else ""
             val path = parsed.path ?: ""
             return "$scheme://$host$port$path"
         }
-        return url.substringBefore('?').substringBefore('#').lowercase()
+        return url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+    }
+
+    private fun containsPlaylistMarker(lowerUrl: String, ext: String): Boolean {
+        val idx = lowerUrl.indexOf(ext)
+        if (idx < 0) return false
+        val afterIdx = idx + ext.length
+        return afterIdx >= lowerUrl.length ||
+            lowerUrl[afterIdx] in charArrayOf('?', '&', '#', '%', '/', '"', '\'')
+    }
+
+    private fun inferLanguageFromUrl(lowerPath: String): Pair<String, String>? {
+        val filePart = lowerPath.substringAfterLast('/')
+            .substringBeforeLast('.')
+        val tokens = filePart.split('_', '-', '.', ' ')
+            .filter { it.isNotBlank() }
+        for (i in tokens.indices.reversed()) {
+            val hit = languageTokenMap[tokens[i]]
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun deriveFallbackSubtitleLabel(rawPath: String): String {
+        val stem = rawPath.substringAfterLast('/')
+            .substringBeforeLast('.')
+            .replace('_', ' ')
+            .replace('-', ' ')
+            .trim()
+        return if (stem.length in 2..28) stem else "Subtitles"
     }
 
     private fun isExcludedHost(host: String): Boolean {
