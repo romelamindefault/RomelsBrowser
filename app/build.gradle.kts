@@ -9,10 +9,13 @@ android {
 
     defaultConfig {
         applicationId = "com.romelsbrowser.tv"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 35
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 1000700
         versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.7"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     val ksPath = System.getenv("KEYSTORE_FILE")
@@ -91,7 +94,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.webkit)
+    implementation(libs.mozilla.geckoview)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

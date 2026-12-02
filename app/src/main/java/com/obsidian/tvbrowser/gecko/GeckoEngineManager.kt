@@ -1,0 +1,335 @@
+package com.obsidian.tvbrowser.gecko
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import com.obsidian.tvbrowser.adblock.AdblockEngine
+import com.obsidian.tvbrowser.adblock.ScriptletEngine
+import com.obsidian.tvbrowser.adblock.SurrogateType
+import com.obsidian.tvbrowser.browser.UrlUtils
+import com.obsidian.tvbrowser.browser.WebViewScripts
+import com.obsidian.tvbrowser.model.BrowserSettings
+import org.json.JSONObject
+import org.mozilla.geckoview.ContentBlocking
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoRuntimeSettings
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.StorageController
+import org.mozilla.geckoview.WebExtension
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Process-wide singleton managing Mozilla GeckoRuntime (Firefox engine) and the built-in
+ * Brave-style Shields WebExtension (`assets/shields_ext/`).
+ */
+object GeckoEngineManager {
+
+    private const val SHIELDS_EXT_URI = "resource://android/assets/shields_ext/"
+    private const val SHIELDS_EXT_ID = "romels-shields@romelsbrowser.tv"
+    private const val NATIVE_APP_ID = "romels_shields"
+
+    private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var runtime: GeckoRuntime? = null
+
+    @Volatile
+    private var adblockEngineRef: AdblockEngine? = null
+
+    @Volatile
+    private var adblockEnabled: Boolean = true
+
+    @Volatile
+    private var scriptletsEnabled: Boolean = true
+
+    @Volatile
+    private var webpageBoostEnabled: Boolean = true
+
+    @Volatile
+    private var activePort: WebExtension.Port? = null
+
+    @Volatile
+    private var activeExtTabSession: GeckoSession? = null
+
+    private val requestSeq = AtomicInteger(1)
+    private val scrollCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
+    private val inputCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
+
+    fun ensureInitialized(
+        context: Context,
+        adblockEngine: AdblockEngine,
+        initialSettings: BrowserSettings
+    ): GeckoRuntime {
+        synchronized(lock) {
+            adblockEngineRef = adblockEngine
+            adblockEnabled = initialSettings.adblockEnabled
+            scriptletsEnabled = initialSettings.scriptletsEnabled
+            webpageBoostEnabled = initialSettings.webpageBoostEnabled
+
+            runtime?.let { return it }
+
+            val appContext = context.applicationContext
+            val runtimeSettings = GeckoRuntimeSettings.Builder()
+                .consoleOutput(false)
+                .javaScriptEnabled(true)
+                .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)
+                .doubleTapZoomingEnabled(false)
+                .automaticFontSizeAdjustment(false)
+                .globalPrivacyControlEnabled(true)
+                .useMaxScreenDepth(true)
+                .contentBlocking(buildContentBlockingSettings(initialSettings.adblockEnabled))
+                .build()
+
+            val created = GeckoRuntime.create(appContext, runtimeSettings)
+            runtime = created
+            installBuiltInShieldsExtension(created)
+            return created
+        }
+    }
+
+    fun getRuntimeOrNull(): GeckoRuntime? = runtime
+
+    fun updateSettings(
+        adblockEnabled: Boolean,
+        scriptletsEnabled: Boolean,
+        webpageBoostEnabled: Boolean
+    ) {
+        this.adblockEnabled = adblockEnabled
+        this.scriptletsEnabled = scriptletsEnabled
+        this.webpageBoostEnabled = webpageBoostEnabled
+
+        val rt = runtime ?: return
+        val cb = rt.settings.contentBlocking
+        if (adblockEnabled) {
+            cb.setAntiTracking(ContentBlocking.AntiTracking.STRICT)
+            cb.setEnhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
+            cb.setCookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
+            cb.setStrictSocialTrackingProtection(true)
+            cb.setCookiePurging(true)
+            cb.setQueryParameterStrippingEnabled(true)
+            cb.setSafeBrowsing(ContentBlocking.SafeBrowsing.NONE)
+        } else {
+            cb.setAntiTracking(ContentBlocking.AntiTracking.NONE)
+            cb.setEnhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.NONE)
+            cb.setCookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_ALL)
+            cb.setStrictSocialTrackingProtection(false)
+            cb.setCookiePurging(false)
+            cb.setQueryParameterStrippingEnabled(false)
+            cb.setSafeBrowsing(ContentBlocking.SafeBrowsing.NONE)
+        }
+
+        pushConfigToExtension()
+    }
+
+    fun notifyRulesReloaded() {
+        val port = activePort ?: return
+        runCatching {
+            port.postMessage(JSONObject().apply {
+                put("type", "rulesUpdated")
+            })
+        }
+    }
+
+    fun setActiveTabSession(next: GeckoSession?) {
+        val rt = runtime ?: return
+        val prev = activeExtTabSession
+        if (prev === next) return
+        if (prev != null) {
+            runCatching { rt.webExtensionController.setTabActive(prev, false) }
+        }
+        activeExtTabSession = next
+        if (next != null) {
+            runCatching { rt.webExtensionController.setTabActive(next, true) }
+        }
+    }
+
+    fun queryCanScrollUp(fx: Float, fy: Float, callback: (Boolean) -> Unit) {
+        val port = activePort
+        if (port == null) {
+            callback(false)
+            return
+        }
+        val id = requestSeq.getAndIncrement()
+        scrollCallbacks[id] = callback
+        mainHandler.postDelayed({
+            scrollCallbacks.remove(id)?.invoke(false)
+        }, 250L)
+
+        runCatching {
+            port.postMessage(JSONObject().apply {
+                put("type", "queryScrollUp")
+                put("reqId", id)
+                put("fx", fx.toDouble())
+                put("fy", fy.toDouble())
+            })
+        }.onFailure {
+            scrollCallbacks.remove(id)?.invoke(false)
+        }
+    }
+
+    fun queryInputFocus(callback: (Boolean) -> Unit) {
+        val port = activePort
+        if (port == null) {
+            callback(false)
+            return
+        }
+        val id = requestSeq.getAndIncrement()
+        inputCallbacks[id] = callback
+        mainHandler.postDelayed({
+            inputCallbacks.remove(id)?.invoke(false)
+        }, 300L)
+
+        runCatching {
+            port.postMessage(JSONObject().apply {
+                put("type", "queryInputFocus")
+                put("reqId", id)
+            })
+        }.onFailure {
+            inputCallbacks.remove(id)?.invoke(false)
+        }
+    }
+
+    fun clearBrowsingData() {
+        val rt = runtime ?: return
+        rt.storageController.clearData(StorageController.ClearFlags.ALL)
+    }
+
+    private fun buildContentBlockingSettings(enabled: Boolean): ContentBlocking.Settings {
+        return ContentBlocking.Settings.Builder()
+            .antiTracking(
+                if (enabled) ContentBlocking.AntiTracking.STRICT else ContentBlocking.AntiTracking.NONE
+            )
+            .enhancedTrackingProtectionLevel(
+                if (enabled) ContentBlocking.EtpLevel.STRICT else ContentBlocking.EtpLevel.NONE
+            )
+            .cookieBehavior(
+                if (enabled) {
+                    ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+                } else {
+                    ContentBlocking.CookieBehavior.ACCEPT_ALL
+                }
+            )
+            .safeBrowsing(ContentBlocking.SafeBrowsing.NONE)
+            .strictSocialTrackingProtection(enabled)
+            .cookiePurging(enabled)
+            .queryParameterStrippingEnabled(enabled)
+            .build()
+    }
+
+    private fun installBuiltInShieldsExtension(rt: GeckoRuntime) {
+        val delegate = object : WebExtension.MessageDelegate {
+            override fun onMessage(
+                nativeApp: String,
+                message: Any,
+                sender: WebExtension.MessageSender
+            ): GeckoResult<Any>? {
+                val obj = message as? JSONObject ?: return null
+                return when (obj.optString("type")) {
+                    "checkRequest" -> {
+                        val url = obj.optString("url")
+                        val pageUrl = obj.optString("pageUrl")
+                        val engine = adblockEngineRef
+                        val decision = engine?.evaluateRequest(
+                            url = url,
+                            pageHost = UrlUtils.extractHost(pageUrl),
+                            isMainFrame = false,
+                            adblockEnabled = adblockEnabled
+                        )
+                        val resp = JSONObject()
+                        resp.put("blocked", decision?.blocked == true)
+                        if (decision?.blocked == true && decision.surrogate == SurrogateType.IMA3_SURROGATE) {
+                            val b64 = Base64.encodeToString(SurrogateType.IMA3_SURROGATE.body, Base64.NO_WRAP)
+                            resp.put("surrogateDataUrl", "data:application/javascript;base64,$b64")
+                        }
+                        GeckoResult.fromValue(resp)
+                    }
+
+                    "getPagePayload" -> {
+                        val host = obj.optString("host").takeIf { it.isNotBlank() }
+                        val engine = adblockEngineRef
+                        val abOn = adblockEnabled
+                        val scrOn = scriptletsEnabled
+                        val cosmetic = if (abOn && engine != null) engine.getCosmeticCss(host) else ""
+                        val bundle = if (abOn && scrOn && engine != null) {
+                            ScriptletEngine.buildScriptletBundle(host, engine.getScriptletsForHost(host))
+                        } else {
+                            ""
+                        }
+                        val resp = JSONObject().apply {
+                            put("adblockEnabled", abOn)
+                            put("scriptletsEnabled", scrOn)
+                            put("webpageBoostEnabled", webpageBoostEnabled)
+                            put("speedBoostCss", WebViewScripts.SPEED_BOOST_CSS)
+                            put("cosmeticCss", cosmetic)
+                            put("scriptletBundle", bundle)
+                        }
+                        GeckoResult.fromValue(resp)
+                    }
+
+                    else -> null
+                }
+            }
+
+            override fun onConnect(port: WebExtension.Port) {
+                activePort = port
+                port.setDelegate(object : WebExtension.PortDelegate {
+                    override fun onPortMessage(message: Any, p: WebExtension.Port) {
+                        val obj = message as? JSONObject ?: return
+                        when (obj.optString("type")) {
+                            "scrollUpResult" -> {
+                                val id = obj.optInt("reqId", -1)
+                                val canUp = obj.optBoolean("canScrollUp", false)
+                                val cb = scrollCallbacks.remove(id)
+                                if (cb != null) {
+                                    mainHandler.post { cb(canUp) }
+                                }
+                            }
+
+                            "inputFocusResult" -> {
+                                val id = obj.optInt("reqId", -1)
+                                val editable = obj.optBoolean("isEditable", false)
+                                val cb = inputCallbacks.remove(id)
+                                if (cb != null) {
+                                    mainHandler.post { cb(editable) }
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onDisconnect(p: WebExtension.Port) {
+                        if (activePort === p) {
+                            activePort = null
+                        }
+                    }
+                })
+                pushConfigToExtension()
+            }
+        }
+
+        rt.webExtensionController
+            .ensureBuiltIn(SHIELDS_EXT_URI, SHIELDS_EXT_ID)
+            .accept(
+                { ext ->
+                    ext?.setMessageDelegate(delegate, NATIVE_APP_ID)
+                },
+                { _ -> }
+            )
+    }
+
+    private fun pushConfigToExtension() {
+        val port = activePort ?: return
+        runCatching {
+            port.postMessage(JSONObject().apply {
+                put("type", "configUpdated")
+                put("adblockEnabled", adblockEnabled)
+                put("scriptletsEnabled", scriptletsEnabled)
+                put("webpageBoostEnabled", webpageBoostEnabled)
+                put("speedBoostCss", WebViewScripts.SPEED_BOOST_CSS)
+            })
+        }
+    }
+}

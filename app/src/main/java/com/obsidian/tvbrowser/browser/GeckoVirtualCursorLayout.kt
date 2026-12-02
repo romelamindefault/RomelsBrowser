@@ -11,31 +11,50 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.InputMethodManager
-import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.ViewConfigurationCompat
 import androidx.core.view.WindowInsetsCompat
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
 import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * Hosts a fullscreen [WebView] and renders a lightweight virtual mouse cursor controlled by TV D-pad.
- * Supports smooth hold acceleration, automatic edge scrolling, top-edge overlay summon, and real
- * MotionEvent click/focus dispatch.
+ * Hosts a hardware-accelerated [GeckoView] (`BACKEND_SURFACE_VIEW`) with a lightweight virtual
+ * mouse cursor controlled by TV D-pad. During fullscreen video playback, the cursor view switches
+ * to [View.GONE] after 2.5s of inactivity so zero Android views sit over the video surface.
  */
-class VirtualCursorLayout(context: Context) : FrameLayout(context) {
+class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
 
-    val webView: WebView = WebView(context).apply {
+    val geckoView: GeckoView = GeckoView(context).apply {
+        setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
+        coverUntilFirstPaint(Color.parseColor("#090A0D"))
         isFocusable = true
         isFocusableInTouchMode = true
     }
 
     var onTopEdgeSummon: (() -> Unit)? = null
+    var onCheckCanScrollUp: ((normX: Float, normY: Float, callback: (Boolean) -> Unit) -> Unit)? = null
+    var onCheckInputFocus: ((callback: (Boolean) -> Unit) -> Unit)? = null
 
     @Volatile
     var isImeVisible: Boolean = false
         private set
+
+    var isVideoFullscreen: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                if (value) {
+                    scheduleFullscreenCursorHide()
+                } else {
+                    cancelFullscreenCursorHide()
+                    cursorOverlay.visibility = View.VISIBLE
+                    cursorOverlay.invalidate()
+                }
+            }
+        }
 
     private var cursorEnabled = false
     private var cursorX = 0f
@@ -82,22 +101,14 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
     )
     private val hoverPointerCoords = arrayOf(MotionEvent.PointerCoords())
 
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(145, 0, 0, 0)
-        style = Paint.Style.FILL
+    private val cursorOverlay = CursorOverlayView(context).apply {
+        visibility = View.VISIBLE
     }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 241, 245, 249)
-        style = Paint.Style.FILL
-    }
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(255, 56, 189, 248)
-        style = Paint.Style.STROKE
-        strokeWidth = 1.8f * density
-    }
-    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(255, 14, 165, 233)
-        style = Paint.Style.FILL
+
+    private val autoHideCursorRunnable = Runnable {
+        if (isVideoFullscreen) {
+            cursorOverlay.visibility = View.GONE
+        }
     }
 
     private val tickRunnable = object : Runnable {
@@ -122,15 +133,18 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             val step = speed * dtSec
 
             moveCursorAndScroll(dpadX * step, dpadY * step, dtMs = (dtSec * 1000f).toLong())
-            invalidate()
+            cursorOverlay.invalidate()
             postOnAnimation(this)
         }
     }
 
     init {
-        setWillNotDraw(false)
         addView(
-            webView,
+            geckoView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+        )
+        addView(
+            cursorOverlay,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
@@ -138,9 +152,20 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             if (isImeVisible != imeOpen) {
                 isImeVisible = imeOpen
                 if (imeOpen) stopMovement()
-                invalidate()
+                cursorOverlay.invalidate()
             }
             ViewCompat.onApplyWindowInsets(view, insets)
+        }
+    }
+
+    fun attachSession(session: GeckoSession?) {
+        val current = geckoView.session
+        if (current === session) return
+        if (current != null) {
+            geckoView.releaseSession()
+        }
+        if (session != null) {
+            geckoView.setSession(session)
         }
     }
 
@@ -149,12 +174,20 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         cursorEnabled = enabled
         if (!enabled) {
             stopMovement()
-        } else if (!cursorInitialized && width > 0 && height > 0) {
-            cursorX = width * 0.5f
-            cursorY = height * 0.45f
-            cursorInitialized = true
+            cancelFullscreenCursorHide()
+        } else {
+            if (!cursorInitialized && width > 0 && height > 0) {
+                cursorX = width * 0.5f
+                cursorY = height * 0.45f
+                cursorInitialized = true
+            }
+            if (isVideoFullscreen) {
+                scheduleFullscreenCursorHide()
+            } else {
+                cursorOverlay.visibility = View.VISIBLE
+            }
         }
-        invalidate()
+        cursorOverlay.invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -178,6 +211,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
+                    revealCursorIfNeeded()
                     val newDx = when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> -1
                         KeyEvent.KEYCODE_DPAD_RIGHT -> 1
@@ -195,7 +229,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
                             moveHoldStartMs = SystemClock.uptimeMillis()
                             topEdgePushAccumMs = 0L
                             moveCursorAndScroll(dpadX * tapNudgePx, dpadY * tapNudgePx, dtMs = 16L)
-                            invalidate()
+                            cursorOverlay.invalidate()
                         }
                         if (!isMoving) {
                             isMoving = true
@@ -222,12 +256,36 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    revealCursorIfNeeded()
                     performCursorClick()
                 }
                 return true
             }
         }
         return false
+    }
+
+    private fun revealCursorIfNeeded() {
+        if (isVideoFullscreen) {
+            if (cursorOverlay.visibility != View.VISIBLE) {
+                cursorOverlay.visibility = View.VISIBLE
+            }
+            scheduleFullscreenCursorHide()
+        } else {
+            cancelFullscreenCursorHide()
+            if (cursorOverlay.visibility != View.VISIBLE) {
+                cursorOverlay.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun scheduleFullscreenCursorHide() {
+        removeCallbacks(autoHideCursorRunnable)
+        postDelayed(autoHideCursorRunnable, 2500L)
+    }
+
+    private fun cancelFullscreenCursorHide() {
+        removeCallbacks(autoHideCursorRunnable)
     }
 
     private fun stopMovement() {
@@ -248,41 +306,34 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
         val nextX = cursorX + dx
         val nextY = cursorY + dy
 
-        // Edge horizontal scroll via native mouse wheel ACTION_SCROLL
-        if ((nextX < edgeMarginPx && dx < 0f) || (nextX > w - edgeMarginPx && dx > 0f)) {
-            dispatchMouseWheelScroll(dx, 0f)
+        val fs = isVideoFullscreen
+        if (!fs) {
+            if ((nextX < edgeMarginPx && dx < 0f) || (nextX > w - edgeMarginPx && dx > 0f)) {
+                dispatchMouseWheelScroll(dx, 0f)
+            }
         }
 
-        // Edge vertical scroll via native mouse wheel ACTION_SCROLL + top-edge overlay summon
         val scrollDy = dy * 0.85f
-        if (nextY < edgeMarginPx && dy < 0f) {
+        if (!fs && nextY < edgeMarginPx && dy < 0f) {
             dispatchMouseWheelScroll(0f, scrollDy)
-            val rootCanScrollUp = webView.scrollY > 0 || webView.canScrollVertically(-1)
-            if (rootCanScrollUp) {
-                innerCanScrollUp = false
-                topEdgePushAccumMs = 0L
-            } else {
-                val nowMs = SystemClock.uptimeMillis()
-                if (nowMs - lastInnerScrollCheckMs >= 120L) {
-                    lastInnerScrollCheckMs = nowMs
-                    webView.evaluateJavascript(
-                        WebViewScripts.buildCanScrollUpAtPointScript(cursorX / w, cursorY / h)
-                    ) { res ->
-                        innerCanScrollUp = (res == "\"1\"" || res == "1")
-                    }
-                }
-                if (!innerCanScrollUp && cursorY <= 6f * density) {
-                    topEdgePushAccumMs += dtMs
-                    if (topEdgePushAccumMs >= 240L) {
-                        stopMovement()
-                        onTopEdgeSummon?.invoke()
-                        return
-                    }
-                } else {
-                    topEdgePushAccumMs = 0L
+            val nowMs = SystemClock.uptimeMillis()
+            if (nowMs - lastInnerScrollCheckMs >= 140L) {
+                lastInnerScrollCheckMs = nowMs
+                onCheckCanScrollUp?.invoke(cursorX / w, cursorY / h) { canUp ->
+                    innerCanScrollUp = canUp
                 }
             }
-        } else if (nextY > h - edgeMarginPx && dy > 0f) {
+            if (!innerCanScrollUp && cursorY <= 6f * density) {
+                topEdgePushAccumMs += dtMs
+                if (topEdgePushAccumMs >= 260L) {
+                    stopMovement()
+                    onTopEdgeSummon?.invoke()
+                    return
+                }
+            } else {
+                topEdgePushAccumMs = 0L
+            }
+        } else if (!fs && nextY > h - edgeMarginPx && dy > 0f) {
             dispatchMouseWheelScroll(0f, scrollDy)
             topEdgePushAccumMs = 0L
         } else {
@@ -324,14 +375,10 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             InputDevice.SOURCE_MOUSE,
             0
         )
-        var handled = false
         try {
-            handled = webView.dispatchGenericMotionEvent(ev)
+            geckoView.dispatchGenericMotionEvent(ev)
         } finally {
             ev.recycle()
-        }
-        if (!handled) {
-            webView.scrollBy(dxPx.toInt(), dyPx.toInt())
         }
     }
 
@@ -358,7 +405,7 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
             0
         )
         try {
-            webView.dispatchGenericMotionEvent(hover)
+            geckoView.dispatchGenericMotionEvent(hover)
         } finally {
             hover.recycle()
         }
@@ -373,14 +420,15 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
 
         val x = cursorX
         val y = cursorY
-        if (!webView.hasFocus()) {
-            webView.requestFocus(View.FOCUS_DOWN)
+        val skipImeCheck = isVideoFullscreen
+        if (!geckoView.hasFocus()) {
+            geckoView.requestFocus(View.FOCUS_DOWN)
         }
         val downTime = SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0).apply {
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
-        webView.dispatchTouchEvent(down)
+        geckoView.dispatchTouchEvent(down)
         down.recycle()
 
         val upRunnable = object : Runnable {
@@ -392,41 +440,61 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
                 val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0).apply {
                     source = InputDevice.SOURCE_TOUCHSCREEN
                 }
-                webView.dispatchTouchEvent(up)
+                geckoView.dispatchTouchEvent(up)
                 up.recycle()
 
-                // Verify if an editable HTML input received focus; open TV IME only if not already visible
-                postDelayed({
-                    webView.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { result ->
-                        if ((result == "\"true\"" || result == "true") && !isImeVisible) {
-                            if (!webView.hasFocus()) {
-                                webView.requestFocus()
+                if (!skipImeCheck) {
+                    postDelayed({
+                        onCheckInputFocus?.invoke { editable ->
+                            if (editable && !isImeVisible) {
+                                if (!geckoView.hasFocus()) {
+                                    geckoView.requestFocus()
+                                }
+                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                imm?.showSoftInput(geckoView, 0)
                             }
-                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                            imm?.showSoftInput(webView, 0)
                         }
-                    }
-                }, 140L)
+                    }, 160L)
+                }
             }
         }
         pendingClickUpRunnable = upRunnable
         postDelayed(upRunnable, 25L)
     }
 
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        if (!cursorEnabled || !cursorInitialized || isImeVisible) return
-
-        canvas.drawCircle(cursorX + 1f * density, cursorY + 1.5f * density, cursorRadiusPx + 1f * density, shadowPaint)
-        canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, fillPaint)
-        canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, ringPaint)
-        canvas.drawCircle(cursorX, cursorY, 1.6f * density, dotPaint)
-    }
-
     override fun onDetachedFromWindow() {
         pendingClickUpRunnable?.let { removeCallbacks(it) }
         pendingClickUpRunnable = null
         stopMovement()
+        cancelFullscreenCursorHide()
         super.onDetachedFromWindow()
+    }
+
+    private inner class CursorOverlayView(context: Context) : View(context) {
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(145, 0, 0, 0)
+            style = Paint.Style.FILL
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 241, 245, 249)
+            style = Paint.Style.FILL
+        }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(255, 56, 189, 248)
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f * density
+        }
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(255, 14, 165, 233)
+            style = Paint.Style.FILL
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (!cursorEnabled || !cursorInitialized || isImeVisible) return
+            canvas.drawCircle(cursorX + 1f * density, cursorY + 1.5f * density, cursorRadiusPx + 1f * density, shadowPaint)
+            canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, fillPaint)
+            canvas.drawCircle(cursorX, cursorY, cursorRadiusPx, ringPaint)
+            canvas.drawCircle(cursorX, cursorY, 1.6f * density, dotPaint)
+        }
     }
 }

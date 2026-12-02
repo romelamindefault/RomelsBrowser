@@ -8,7 +8,7 @@ import com.obsidian.tvbrowser.model.BrowserViewMode
  */
 object WebViewScripts {
 
-    private const val SPEED_BOOST_CSS =
+    const val SPEED_BOOST_CSS: String =
         "*,*::before,*::after{" +
             "animation-duration:0.01ms!important;" +
             "animation-iteration-count:1!important;" +

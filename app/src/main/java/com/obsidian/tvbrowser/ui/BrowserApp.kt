@@ -1,18 +1,9 @@
 package com.obsidian.tvbrowser.ui
 
-import android.annotation.SuppressLint
 import android.app.Activity
-import android.graphics.Color
-import android.os.Build
-import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.CookieManager
-import android.webkit.WebSettings
-import android.webkit.WebStorage
-import android.webkit.WebView
-import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -44,20 +35,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockRepository
-import com.obsidian.tvbrowser.adblock.ScriptletEngine
-import com.obsidian.tvbrowser.browser.BrowserWebChromeClient
-import com.obsidian.tvbrowser.browser.BrowserWebViewClient
+import com.obsidian.tvbrowser.browser.GeckoVirtualCursorLayout
 import com.obsidian.tvbrowser.browser.UrlUtils
-import com.obsidian.tvbrowser.browser.VirtualCursorLayout
-import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
-import com.obsidian.tvbrowser.model.BrowserViewMode
+import com.obsidian.tvbrowser.gecko.BrowserTabManager
+import com.obsidian.tvbrowser.gecko.BrowserTabState
+import com.obsidian.tvbrowser.gecko.GeckoEngineManager
 import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
@@ -74,10 +60,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class BrowserController {
-    var cursorLayout: VirtualCursorLayout? = null
-    var webChromeClient: BrowserWebChromeClient? = null
+    var cursorLayout: GeckoVirtualCursorLayout? = null
+    var tabManager: BrowserTabManager? = null
 
     var isHomeScreen by mutableStateOf(true)
+    var pendingNewTab by mutableStateOf(false)
     var showOverlay by mutableStateOf(false)
     var showSettings by mutableStateOf(false)
     var settingsInitialTab by mutableIntStateOf(0)
@@ -94,7 +81,7 @@ class BrowserController {
         get() = showQrModal || showAddFavorite || editingFavorite != null || showSettings || showFavoritesModal
 
     fun exitVideoFullscreen() {
-        webChromeClient?.onHideCustomView()
+        tabManager?.getActiveSession()?.exitFullScreen()
         isVideoFullscreen = false
     }
 
@@ -143,16 +130,41 @@ fun BrowserApp(
 
     val scope = rememberCoroutineScope()
 
-    var currentUrl by remember { mutableStateOf("") }
-    var currentTitle by remember { mutableStateOf("") }
-    var canGoBack by remember { mutableStateOf(false) }
-    var canGoForward by remember { mutableStateOf(false) }
-    var loadProgress by remember { mutableIntStateOf(100) }
-    var isLoading by remember { mutableStateOf(false) }
+    var latestAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
+    var latestViewMode by remember { mutableStateOf(settings.viewMode) }
+    latestAdblockEnabled = settings.adblockEnabled
+    latestViewMode = settings.viewMode
+
+    val runtime = remember {
+        GeckoEngineManager.ensureInitialized(context, adblockEngine, settings)
+    }
+    val tabManager = remember(runtime) {
+        BrowserTabManager(
+            runtime = runtime,
+            adblockEngine = adblockEngine,
+            getAdblockEnabled = { latestAdblockEnabled },
+            getViewMode = { latestViewMode },
+            onActiveSessionChanged = { session ->
+                controller.cursorLayout?.attachSession(session)
+            },
+            onFullscreenChanged = { full ->
+                controller.isVideoFullscreen = full
+            }
+        ).also { controller.tabManager = it }
+    }
+
+    val tabs by tabManager.tabs.collectAsState()
+    val activeTabId by tabManager.activeTabId.collectAsState()
+    val activeTab: BrowserTabState? = tabs.firstOrNull { it.id == activeTabId } ?: tabs.firstOrNull()
+    val currentUrl = activeTab?.url.orEmpty()
+    val currentTitle = activeTab?.title.orEmpty()
+    val canGoBack = activeTab?.canGoBack == true
+    val canGoForward = activeTab?.canGoForward == true
+    val isLoading = activeTab?.isLoading == true
+    val loadProgress = activeTab?.progress ?: 100
 
     var isUpdatingLists by remember { mutableStateOf(false) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
-    var docStartScriptHandler by remember { mutableStateOf<ScriptHandler?>(null) }
 
     fun triggerListUpdate() {
         if (isUpdatingLists) return
@@ -169,6 +181,7 @@ fun BrowserApp(
             withContext(Dispatchers.IO) {
                 adblockEngine.reloadFromDiskSync()
             }
+            GeckoEngineManager.notifyRulesReloaded()
             isUpdatingLists = false
             updateStatusMessage = if (summary.failCount == 0) {
                 "Updated ${summary.successCount} list(s)."
@@ -178,17 +191,7 @@ fun BrowserApp(
         }
     }
 
-    var latestAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
-    var latestScriptletsEnabled by remember { mutableStateOf(settings.scriptletsEnabled) }
-    var latestWebpageBoost by remember { mutableStateOf(settings.webpageBoostEnabled) }
-    var latestViewMode by remember { mutableStateOf(settings.viewMode) }
-    latestAdblockEnabled = settings.adblockEnabled
-    latestScriptletsEnabled = settings.scriptletsEnabled
-    latestWebpageBoost = settings.webpageBoostEnabled
-    latestViewMode = settings.viewMode
-
     var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
-
     var rootHasFocus by remember { mutableStateOf(false) }
 
     fun navigateTo(rawInput: String) {
@@ -203,17 +206,26 @@ fun BrowserApp(
         controller.editingFavorite = null
         controller.showSettings = false
         controller.exitVideoFullscreen()
-        controller.cursorLayout?.webView?.loadUrl(target)
+
+        val shouldOpenNew = controller.pendingNewTab
+        controller.pendingNewTab = false
+        val session = if (shouldOpenNew) {
+            tabManager.openNewTab(target, settings.viewMode, settings.adblockEnabled)
+        } else {
+            tabManager.openOrNavigateActiveTab(target, settings.viewMode, settings.adblockEnabled)
+        }
+        controller.cursorLayout?.attachSession(session)
     }
 
     LaunchedEffect(pendingExternalUrl) {
         if (!pendingExternalUrl.isNullOrBlank()) {
+            controller.pendingNewTab = true
             navigateTo(pendingExternalUrl)
             onExternalUrlConsumed()
         }
     }
 
-    // Keep screen on and hide system bars during fullscreen HTML5 video playback
+    // Keep screen on and hide system bars during fullscreen video playback
     LaunchedEffect(controller.isVideoFullscreen) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
@@ -228,83 +240,51 @@ fun BrowserApp(
         }
     }
 
-    val allowWebViewFocus = !controller.isHomeScreen &&
+    val allowGeckoFocus = !controller.isHomeScreen &&
         !controller.showOverlay &&
         !controller.hasAnyModalOpen &&
         !controller.isVideoFullscreen
 
-    val showVirtualCursor = allowWebViewFocus
+    val showVirtualCursor = allowGeckoFocus || controller.isVideoFullscreen
 
     LaunchedEffect(
         showVirtualCursor,
-        allowWebViewFocus,
+        allowGeckoFocus,
         controller.isHomeScreen,
         controller.isVideoFullscreen
     ) {
-        controller.cursorLayout?.setCursorEnabled(showVirtualCursor)
         controller.cursorLayout?.let { cl ->
-            syncCursorLayoutFocus(cl, controller.isHomeScreen, allowWebViewFocus)
+            cl.isVideoFullscreen = controller.isVideoFullscreen
+            cl.setCursorEnabled(showVirtualCursor)
+            syncCursorLayoutFocus(cl, controller.isHomeScreen, allowGeckoFocus || controller.isVideoFullscreen)
         }
     }
 
-    // Re-apply webpage boost / cosmetic CSS / media auto-catch when toggled in Settings/Overlay
-    LaunchedEffect(settings.webpageBoostEnabled) {
-        if (!controller.isHomeScreen) {
-            controller.cursorLayout?.webView?.evaluateJavascript(
-                WebViewScripts.buildSpeedBoostScript(settings.webpageBoostEnabled),
-                null
-            )
-        }
-    }
-
+    // Sync Shields, scriptlets, and webpage boost live to GeckoRuntime + built-in Shields extension
     LaunchedEffect(
         settings.adblockEnabled,
         settings.scriptletsEnabled,
-        settings.viewMode
+        settings.webpageBoostEnabled
     ) {
-        controller.cursorLayout?.webView?.let { wv ->
-            docStartScriptHandler = installDocumentStartScript(
-                webView = wv,
-                adblockEnabled = settings.adblockEnabled,
-                scriptletsEnabled = settings.scriptletsEnabled,
-                viewMode = settings.viewMode,
-                previousHandler = docStartScriptHandler
-            )
-            wv.evaluateJavascript(
-                WebViewScripts.buildSetAdblockEnabledScript(settings.adblockEnabled),
-                null
-            )
-        }
-        if (!controller.isHomeScreen) {
-            val host = UrlUtils.extractHost(currentUrl)
-            val css = if (settings.adblockEnabled) adblockEngine.getCosmeticCss(host) else ""
-            controller.cursorLayout?.webView?.evaluateJavascript(
-                WebViewScripts.buildCosmeticCssScript(css),
-                null
-            )
-            if (settings.adblockEnabled && settings.scriptletsEnabled) {
-                val bundle = ScriptletEngine.buildScriptletBundle(
-                    host,
-                    adblockEngine.getScriptletsForHost(host)
-                )
-                controller.cursorLayout?.webView?.evaluateJavascript(bundle, null)
-            }
-        }
+        GeckoEngineManager.updateSettings(
+            adblockEnabled = settings.adblockEnabled,
+            scriptletsEnabled = settings.scriptletsEnabled,
+            webpageBoostEnabled = settings.webpageBoostEnabled
+        )
+        tabManager.applyShieldsToAll(settings.adblockEnabled)
     }
 
     LaunchedEffect(settings.viewMode) {
-        val wv = controller.cursorLayout?.webView
-        if (wv != null) {
-            applyViewModeToWebView(wv, settings.viewMode)
-        }
         if (settings.viewMode != appliedViewMode) {
             appliedViewMode = settings.viewMode
+            tabManager.applyViewModeToAll(
+                viewMode = settings.viewMode,
+                reloadActive = !controller.isHomeScreen && currentUrl.isNotBlank()
+            )
             if (!controller.isHomeScreen && currentUrl.isNotBlank()) {
                 val adapted = UrlUtils.adaptUrlForViewMode(currentUrl, settings.viewMode)
                 if (adapted != currentUrl) {
-                    wv?.loadUrl(adapted)
-                } else {
-                    wv?.reload()
+                    tabManager.getActiveSession()?.loadUri(adapted)
                 }
             }
         }
@@ -312,7 +292,7 @@ fun BrowserApp(
 
     DisposableEffect(Unit) {
         onDispose {
-            controller.cursorLayout?.webView?.destroy()
+            tabManager.closeAllSessions()
         }
     }
 
@@ -332,7 +312,8 @@ fun BrowserApp(
                 .background(ObsidianColors.Bg)
                 .onFocusChanged { rootHasFocus = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
-                    if (!allowWebViewFocus &&
+                    if (!allowGeckoFocus &&
+                        !controller.isVideoFullscreen &&
                         !rootHasFocus &&
                         ev.type == KeyEventType.KeyDown &&
                         (ev.key == Key.DirectionUp ||
@@ -349,11 +330,11 @@ fun BrowserApp(
                     }
                 }
         ) {
-            // Fullscreen WebView + Virtual Cursor Container
+            // Hardware-accelerated GeckoView + TV Virtual Cursor Container
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    val cursorLayout = VirtualCursorLayout(ctx).apply {
+                    GeckoVirtualCursorLayout(ctx).apply {
                         onTopEdgeSummon = {
                             if (!controller.isHomeScreen &&
                                 !controller.hasAnyModalOpen &&
@@ -362,72 +343,19 @@ fun BrowserApp(
                                 controller.showOverlay = true
                             }
                         }
+                        onCheckCanScrollUp = { fx, fy, cb ->
+                            GeckoEngineManager.queryCanScrollUp(fx, fy, cb)
+                        }
+                        onCheckInputFocus = { cb ->
+                            GeckoEngineManager.queryInputFocus(cb)
+                        }
+                        controller.cursorLayout = this
+                        tabManager.getActiveSession()?.let { attachSession(it) }
                     }
-
-                    val webClient = BrowserWebViewClient(
-                        adblockEngine = adblockEngine,
-                        getViewMode = { latestViewMode },
-                        isAdblockEnabled = { latestAdblockEnabled },
-                        isScriptletsEnabled = { latestScriptletsEnabled },
-                        isWebpageBoostEnabled = { latestWebpageBoost },
-                        onPageStartedCallback = { url, back, fwd ->
-                            currentUrl = url
-                            canGoBack = back
-                            canGoForward = fwd
-                            isLoading = true
-                        },
-                        onPageFinishedCallback = { url, title, back, fwd ->
-                            currentUrl = url
-                            if (!title.isNullOrBlank()) currentTitle = title
-                            canGoBack = back
-                            canGoForward = fwd
-                            isLoading = false
-                        },
-                        onUrlUpdatedCallback = { url, back, fwd ->
-                            currentUrl = url
-                            canGoBack = back
-                            canGoForward = fwd
-                        }
-                    )
-
-                    val decorRoot = ((ctx as? Activity)?.window?.decorView as? FrameLayout)
-                        ?: ((context as? Activity)?.window?.decorView as? FrameLayout)
-                        ?: cursorLayout
-
-                    val chromeClient = BrowserWebChromeClient(
-                        decorRoot = decorRoot,
-                        onProgressChangedCallback = { p ->
-                            loadProgress = p
-                            if (p >= 100) isLoading = false
-                        },
-                        onTitleReceivedCallback = { t -> currentTitle = t },
-                        onFullscreenChanged = { full ->
-                            controller.isVideoFullscreen = full
-                        }
-                    )
-
-                    configureWebView(
-                        webView = cursorLayout.webView,
-                        webClient = webClient,
-                        chromeClient = chromeClient,
-                        viewMode = settings.viewMode
-                    )
-                    docStartScriptHandler = installDocumentStartScript(
-                        webView = cursorLayout.webView,
-                        adblockEnabled = settings.adblockEnabled,
-                        scriptletsEnabled = settings.scriptletsEnabled,
-                        viewMode = settings.viewMode,
-                        previousHandler = docStartScriptHandler
-                    )
-                    controller.cursorLayout = cursorLayout
-                    controller.webChromeClient = chromeClient
-
-                    cursorLayout
                 },
-                update = {
-                    controller.cursorLayout?.let { cl ->
-                        syncCursorLayoutFocus(cl, controller.isHomeScreen, allowWebViewFocus)
-                    }
+                update = { cl ->
+                    cl.isVideoFullscreen = controller.isVideoFullscreen
+                    syncCursorLayoutFocus(cl, controller.isHomeScreen, allowGeckoFocus || controller.isVideoFullscreen)
                 }
             )
 
@@ -477,7 +405,7 @@ fun BrowserApp(
                 )
             }
 
-            // Floating Overlay Bar (Menu / Long-press Back / Top-edge cursor)
+            // Brave-style Multi-Tab + Shields Floating Overlay Bar
             AnimatedVisibility(
                 visible = !controller.isHomeScreen &&
                     controller.showOverlay &&
@@ -489,6 +417,8 @@ fun BrowserApp(
                 FloatingOverlayBar(
                     isActive = isOverlayActive,
                     focusRecoveryTick = controller.focusRecoveryTick,
+                    tabs = tabs,
+                    activeTabId = activeTabId,
                     currentUrl = currentUrl,
                     canGoBack = canGoBack,
                     canGoForward = canGoForward,
@@ -497,22 +427,42 @@ fun BrowserApp(
                     viewMode = settings.viewMode,
                     adblockEnabled = settings.adblockEnabled,
                     pageBlockedCount = pageBlockedCount,
+                    onSelectTab = { tabId ->
+                        controller.pendingNewTab = false
+                        val session = tabManager.selectTab(tabId)
+                        controller.cursorLayout?.attachSession(session)
+                        controller.showOverlay = false
+                    },
+                    onCloseTab = { tabId ->
+                        val nextSession = tabManager.closeTab(tabId)
+                        controller.cursorLayout?.attachSession(nextSession)
+                        if (nextSession == null) {
+                            controller.showOverlay = false
+                            controller.isHomeScreen = true
+                        }
+                    },
+                    onNewTab = {
+                        controller.pendingNewTab = true
+                        controller.showOverlay = false
+                        controller.isHomeScreen = true
+                    },
                     onBack = {
-                        controller.cursorLayout?.webView?.let { wv ->
-                            if (wv.canGoBack()) wv.goBack()
+                        tabManager.getActiveSession()?.let { s ->
+                            if (canGoBack) s.goBack()
                         }
                     },
                     onForward = {
-                        controller.cursorLayout?.webView?.let { wv ->
-                            if (wv.canGoForward()) wv.goForward()
+                        tabManager.getActiveSession()?.let { s ->
+                            if (canGoForward) s.goForward()
                         }
                     },
                     onReloadOrStop = {
-                        controller.cursorLayout?.webView?.let { wv ->
-                            if (isLoading) wv.stopLoading() else wv.reload()
+                        tabManager.getActiveSession()?.let { s ->
+                            if (isLoading) s.stop() else s.reload()
                         }
                     },
                     onHome = {
+                        controller.pendingNewTab = false
                         controller.showOverlay = false
                         controller.isHomeScreen = true
                     },
@@ -570,20 +520,16 @@ fun BrowserApp(
                     onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {
-                        controller.cursorLayout?.webView?.apply {
-                            clearCache(true)
-                            clearHistory()
-                            clearFormData()
-                        }
-                        CookieManager.getInstance().removeAllCookies(null)
-                        WebStorage.getInstance().deleteAllData()
+                        GeckoEngineManager.clearBrowsingData()
                     },
                     onToggleAdblock = { settingsRepo.setAdblockEnabled(it) },
                     onToggleScriptlets = { settingsRepo.setScriptletsEnabled(it) },
                     onUpdateAllLists = { triggerListUpdate() },
                     onAddBraveLists = {
                         val added = adblockRepo.addRecommendedBraveLists()
-                        adblockEngine.reloadFromDiskAsync()
+                        adblockEngine.reloadFromDiskAsync {
+                            GeckoEngineManager.notifyRulesReloaded()
+                        }
                         updateStatusMessage = if (added > 0) {
                             "Added/enabled $added Brave/uBlock list(s). Syncing..."
                         } else {
@@ -593,20 +539,28 @@ fun BrowserApp(
                     },
                     onToggleList = { id ->
                         adblockRepo.toggleList(id)
-                        adblockEngine.reloadFromDiskAsync()
+                        adblockEngine.reloadFromDiskAsync {
+                            GeckoEngineManager.notifyRulesReloaded()
+                        }
                     },
                     onRemoveList = { id ->
                         adblockRepo.removeList(id)
-                        adblockEngine.reloadFromDiskAsync()
+                        adblockEngine.reloadFromDiskAsync {
+                            GeckoEngineManager.notifyRulesReloaded()
+                        }
                     },
                     onPasteRulesOrUrls = { raw ->
                         val (urlsAdded, rulesAdded) = adblockRepo.appendPastedInput(raw)
-                        adblockEngine.reloadFromDiskAsync()
+                        adblockEngine.reloadFromDiskAsync {
+                            GeckoEngineManager.notifyRulesReloaded()
+                        }
                         updateStatusMessage = "Added $urlsAdded list URL(s) and $rulesAdded rule line(s)."
                     },
                     onSaveCustomRules = { rules ->
                         adblockRepo.saveCustomRules(rules)
-                        adblockEngine.reloadFromDiskAsync()
+                        adblockEngine.reloadFromDiskAsync {
+                            GeckoEngineManager.notifyRulesReloaded()
+                        }
                     },
                     onOpenQrImport = { controller.showQrModal = true },
                     onRegisterTextExit = { cb -> controller.activeTextExitCallback = cb },
@@ -648,7 +602,9 @@ fun BrowserApp(
                     onApplyPayload = { payload ->
                         adblockRepo.replaceListsAndCustomRules(payload.lists, payload.customRules)
                         favoritesRepo.replaceAll(payload.favorites)
-                        adblockEngine.reloadFromDiskAsync()
+                        adblockEngine.reloadFromDiskAsync {
+                            GeckoEngineManager.notifyRulesReloaded()
+                        }
                     },
                     onDismiss = { controller.showQrModal = false }
                 )
@@ -658,15 +614,15 @@ fun BrowserApp(
 }
 
 private fun syncCursorLayoutFocus(
-    cl: VirtualCursorLayout,
+    cl: GeckoVirtualCursorLayout,
     hideLayout: Boolean,
-    allowWebViewFocus: Boolean
+    allowGeckoFocus: Boolean
 ) {
     val targetVis = if (hideLayout) View.INVISIBLE else View.VISIBLE
     if (cl.visibility != targetVis) {
         cl.visibility = targetVis
     }
-    val targetDesc = if (allowWebViewFocus) {
+    val targetDesc = if (allowGeckoFocus) {
         ViewGroup.FOCUS_AFTER_DESCENDANTS
     } else {
         ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -674,75 +630,13 @@ private fun syncCursorLayoutFocus(
     if (cl.descendantFocusability != targetDesc) {
         cl.descendantFocusability = targetDesc
     }
-    if (cl.webView.isFocusable != allowWebViewFocus) {
-        cl.webView.isFocusable = allowWebViewFocus
+    if (cl.geckoView.isFocusable != allowGeckoFocus) {
+        cl.geckoView.isFocusable = allowGeckoFocus
     }
-    if (cl.webView.isFocusableInTouchMode != allowWebViewFocus) {
-        cl.webView.isFocusableInTouchMode = allowWebViewFocus
+    if (cl.geckoView.isFocusableInTouchMode != allowGeckoFocus) {
+        cl.geckoView.isFocusableInTouchMode = allowGeckoFocus
     }
-    if (!allowWebViewFocus && cl.webView.hasFocus()) {
-        cl.webView.clearFocus()
+    if (!allowGeckoFocus && cl.geckoView.hasFocus()) {
+        cl.geckoView.clearFocus()
     }
-}
-
-private fun applyViewModeToWebView(webView: WebView, mode: BrowserViewMode) {
-    webView.settings.apply {
-        userAgentString = mode.userAgent
-        useWideViewPort = true
-        loadWithOverviewMode = mode != BrowserViewMode.MOBILE
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-private fun configureWebView(
-    webView: WebView,
-    webClient: BrowserWebViewClient,
-    chromeClient: BrowserWebChromeClient,
-    viewMode: BrowserViewMode
-) {
-    webView.setBackgroundColor(Color.parseColor("#090A0D"))
-    webView.webViewClient = webClient
-    webView.webChromeClient = chromeClient
-
-    webView.settings.apply {
-        javaScriptEnabled = true
-        domStorageEnabled = true
-        setSupportZoom(true)
-        builtInZoomControls = true
-        displayZoomControls = false
-        mediaPlaybackRequiresUserGesture = false
-        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        allowFileAccess = false
-        allowContentAccess = false
-        cacheMode = WebSettings.LOAD_DEFAULT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            safeBrowsingEnabled = false
-        }
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-    }
-    applyViewModeToWebView(webView, viewMode)
-}
-
-private fun installDocumentStartScript(
-    webView: WebView,
-    adblockEnabled: Boolean,
-    scriptletsEnabled: Boolean,
-    viewMode: BrowserViewMode,
-    previousHandler: ScriptHandler?
-): ScriptHandler? {
-    runCatching { previousHandler?.remove() }
-    return runCatching {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            val script = ScriptletEngine.buildDocumentStartScript(
-                adblockEnabled = adblockEnabled,
-                scriptletsEnabled = scriptletsEnabled,
-                viewMode = viewMode
-            )
-            WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
-        } else {
-            null
-        }
-    }.getOrNull()
 }

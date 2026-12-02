@@ -10,3 +10,9 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# Keep Mozilla GeckoView JNI and public API classes
+-keep class org.mozilla.gecko.** { *; }
+-keep class org.mozilla.geckoview.** { *; }
+-dontwarn org.mozilla.gecko.**
+-dontwarn org.mozilla.geckoview.**

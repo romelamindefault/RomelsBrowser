@@ -88,6 +88,11 @@ class AdblockEngine(private val repository: AdblockRepository) {
         _pageBlockedCount.value = 0
     }
 
+    fun recordExternalBlock() {
+        _pageBlockedCount.value = pageBlockedCounter.incrementAndGet()
+        _totalBlockedCount.value = totalBlockedCounter.incrementAndGet()
+    }
+
     fun getCosmeticCss(pageHost: String?): String = snapshot.getCosmeticCss(pageHost)
 
     fun getScriptletsForHost(pageHost: String?): List<ScriptletRule> = snapshot.getScriptletsForHost(pageHost)

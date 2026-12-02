@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // 0. Brave-style untouched HTML5 fullscreen video mounted directly on the OS window
+        // 0. GeckoView Fullscreen Video: Back exits fullscreen; D-pad & OK drive cursor over GeckoView
         if (controller.isVideoFullscreen) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_DOWN) return true
@@ -91,13 +91,13 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
             }
-            if (controller.webChromeClient?.handleFullscreenKeyEvent(event) == true) {
+            if (controller.cursorLayout?.handleKeyEvent(event) == true) {
                 return true
             }
             return super.dispatchKeyEvent(event)
         }
 
-        // 1. MENU key toggles Floating Overlay Bar while browsing
+        // 1. MENU key toggles Brave-style Multi-Tab Floating Overlay Bar while browsing
         if (event.keyCode == KeyEvent.KEYCODE_MENU) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 if (!controller.isHomeScreen) {
@@ -113,7 +113,6 @@ class MainActivity : ComponentActivity() {
 
         // 2. BACK key: long-press toggles overlay while browsing; short-press walks priority stack
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-            // Let the system dismiss an active WebView on-screen keyboard first
             if (controller.cursorLayout?.isImeVisible == true &&
                 !controller.isHomeScreen &&
                 !controller.showOverlay &&
@@ -170,12 +169,19 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (!controller.isHomeScreen) {
-            val webView = controller.cursorLayout?.webView
-            if (webView != null && webView.canGoBack()) {
-                webView.goBack()
+            val activeTab = controller.tabManager?.getActiveTabState()
+            val session = controller.tabManager?.getActiveSession()
+            if (session != null && activeTab?.canGoBack == true) {
+                session.goBack()
             } else {
+                controller.pendingNewTab = false
                 controller.isHomeScreen = true
             }
+            return
+        }
+        if (controller.pendingNewTab && (controller.tabManager?.tabs?.value?.isNotEmpty() == true)) {
+            controller.pendingNewTab = false
+            controller.isHomeScreen = false
             return
         }
         val now = System.currentTimeMillis()

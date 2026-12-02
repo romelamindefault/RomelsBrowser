@@ -456,7 +456,7 @@ private fun GeneralAndSpeedTab(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = if (clearedNotice) "Cache, cookies & history cleared" else "Clear WebView cache, cookies & history",
+                    text = if (clearedNotice) "GeckoView cache, cookies & history cleared" else "Clear GeckoView cache, cookies, site data & history",
                     color = if (clearedNotice) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
                     fontSize = 12.sp
                 )
@@ -515,7 +515,7 @@ private fun AdblockerTab(
     ) {
         item(key = "toggle_adblock") {
             ToggleRow(
-                title = "Pure Kotlin Adblocker",
+                title = "Brave-Style Shields (GeckoView + Adblock)",
                 subtitle = "${stats.domainRuleCount} domains · ${stats.patternRuleCount} patterns · ${stats.cosmeticSelectorCount} selectors · $totalBlockedSession blocked this session",
                 checked = adblockEnabled,
                 focusScale = focusScale,
@@ -744,10 +744,10 @@ private fun RemoteControlsTab() {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
         ControlHintRow("OK / Center", "Click at cursor (opens keyboard in text fields)")
-        ControlHintRow("Fullscreen Video", "Uses site/YouTube native fullscreen player; D-pad moves cursor & auto-hides")
-        ControlHintRow("Menu or Long-Press Back", "Toggle Floating Overlay Bar while browsing")
-        ControlHintRow("Push Cursor to Top Edge", "Summon Floating Overlay Bar when scrolled to top")
-        ControlHintRow("Back", "Exit fullscreen video -> Close modal/overlay -> Web Back -> Home -> Exit")
+        ControlHintRow("Fullscreen Video", "Hardware GeckoView player; cursor auto-hides after 2.5s (move D-pad to reveal controls)")
+        ControlHintRow("Menu or Long-Press Back", "Toggle Brave Multi-Tab Bar & Shields overlay while browsing")
+        ControlHintRow("Push Cursor to Top Edge", "Summon Multi-Tab & Shields Bar when scrolled to top")
+        ControlHintRow("Back", "Exit fullscreen video -> Close modal/overlay -> Tab Back -> Home -> Exit")
         ControlHintRow("Hold OK on Favorite", "Rename, reorder, or delete pinned favorite")
     }
 }
