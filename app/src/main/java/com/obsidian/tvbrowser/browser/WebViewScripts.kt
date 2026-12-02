@@ -157,6 +157,8 @@ object WebViewScripts {
             "}" +
             "if(target&&target.readyState>=1){" +
             "if(act==='togglePlay'){if(target.paused){var pr=target.play();if(pr&&typeof pr.catch==='function'){pr.catch(function(){});}}else{target.pause();}}" +
+            "else if(act==='pause'){target.pause();}" +
+            "else if(act==='play'){var prp=target.play();if(prp&&typeof prp.catch==='function'){prp.catch(function(){});}}" +
             "else if(act==='seekForward'||act==='seekBack'||act==='seekTo'){" +
             "var nt=act==='seekTo'?(parseFloat(arg)||0):((target.currentTime||0)+(act==='seekForward'?10:-10));" +
             "if(nt<0){nt=0;}" +
@@ -184,81 +186,6 @@ object WebViewScripts {
             "}catch(e){}" +
             "return '{}';" +
             "})();"
-
-    fun buildHardwareCodecGuardScript(
-        enabled: Boolean,
-        blockAv1: Boolean,
-        blockVp9: Boolean,
-        blockHdr10Bit: Boolean
-    ): String {
-        val en = if (enabled) "true" else "false"
-        val bAv1 = if (blockAv1) "true" else "false"
-        val bVp9 = if (blockVp9) "true" else "false"
-        val bHdr = if (blockHdr10Bit) "true" else "false"
-        return "(function(){" +
-            "try{" +
-            "window.__romelsCodecCfg={on:$en,av1:$bAv1,vp9:$bVp9,hdr:$bHdr};" +
-            "if(window.__romelsCodecGuardInstalled){return;}" +
-            "window.__romelsCodecGuardInstalled=true;" +
-            "function isBlockedCodecString(raw){" +
-            "try{" +
-            "var cfg=window.__romelsCodecCfg;" +
-            "if(!cfg||!cfg.on||!raw){return false;}" +
-            "var s=String(raw).toLowerCase();" +
-            "if(cfg.av1&&(s.indexOf('av01')>=0||s.indexOf('av1')>=0)){return true;}" +
-            "if(cfg.vp9&&(s.indexOf('vp09')>=0||s.indexOf('vp9')>=0)){return true;}" +
-            "if(cfg.hdr){" +
-            "if(s.indexOf('vp09.02')>=0||s.indexOf('vp09.03')>=0||s.indexOf('hev1.2')>=0||s.indexOf('hvc1.2')>=0||s.indexOf('dvh1')>=0||s.indexOf('dvhe')>=0||s.indexOf('smpte2084')>=0||s.indexOf('arib-std-b67')>=0||/av01\\.\\d+\\.\\d+[mh]\\.(10|12)/.test(s)){return true;}" +
-            "}" +
-            "}catch(e){}" +
-            "return false;" +
-            "}" +
-            "function wrapMs(MsObj){" +
-            "if(!MsObj||typeof MsObj.isTypeSupported!=='function'||MsObj.isTypeSupported.__romelsWrapped){return;}" +
-            "var orig=MsObj.isTypeSupported;" +
-            "var fn=function(mime){" +
-            "if(isBlockedCodecString(mime)){return false;}" +
-            "return orig.apply(MsObj,arguments);" +
-            "};" +
-            "fn.__romelsWrapped=true;" +
-            "MsObj.isTypeSupported=fn;" +
-            "}" +
-            "try{wrapMs(window.MediaSource);}catch(e1){}" +
-            "try{wrapMs(window.WebKitMediaSource);}catch(e2){}" +
-            "try{" +
-            "if(window.HTMLMediaElement&&HTMLMediaElement.prototype&&typeof HTMLMediaElement.prototype.canPlayType==='function'&&!HTMLMediaElement.prototype.canPlayType.__romelsWrapped){" +
-            "var origCpt=HTMLMediaElement.prototype.canPlayType;" +
-            "var wrappedCpt=function(type){" +
-            "if(isBlockedCodecString(type)){return '';}" +
-            "return origCpt.apply(this,arguments);" +
-            "};" +
-            "wrappedCpt.__romelsWrapped=true;" +
-            "HTMLMediaElement.prototype.canPlayType=wrappedCpt;" +
-            "}" +
-            "}catch(e3){}" +
-            "try{" +
-            "if(navigator.mediaCapabilities&&typeof navigator.mediaCapabilities.decodingInfo==='function'&&!navigator.mediaCapabilities.decodingInfo.__romelsWrapped){" +
-            "var origDi=navigator.mediaCapabilities.decodingInfo;" +
-            "var wrappedDi=function(config){" +
-            "try{" +
-            "var cfg=window.__romelsCodecCfg;" +
-            "if(cfg&&cfg.on&&config&&config.video){" +
-            "var v=config.video;" +
-            "var hdrMeta=!!(v.transferFunction==='pq'||v.transferFunction==='hlg'||v.hdrMetadataType||v.colorGamut==='rec2020');" +
-            "if(isBlockedCodecString(v.contentType)||(cfg.hdr&&hdrMeta)){" +
-            "return Promise.resolve({supported:false,smooth:false,powerEfficient:false});" +
-            "}" +
-            "}" +
-            "}catch(e4){}" +
-            "return origDi.apply(navigator.mediaCapabilities,arguments);" +
-            "};" +
-            "wrappedDi.__romelsWrapped=true;" +
-            "navigator.mediaCapabilities.decodingInfo=wrappedDi;" +
-            "}" +
-            "}catch(e5){}" +
-            "}catch(e){}" +
-            "})();"
-    }
 
     fun buildSetAdblockEnabledScript(enabled: Boolean): String {
         val flag = if (enabled) "true" else "false"
@@ -954,7 +881,8 @@ object WebViewScripts {
             "hasCaptions:!!ci.available," +
             "qualityLabel:qi.current," +
             "qualities:qi.list," +
-            "hasSettings:!!qi.hasSettings" +
+            "hasSettings:!!qi.hasSettings," +
+            "currentSrc:(target.currentSrc||target.src||'')" +
             "});" +
             "}catch(e){}" +
             "return '{}';" +
@@ -1007,6 +935,8 @@ object WebViewScripts {
             "if(target&&bestScore>=0){" +
             "var cont=fsEl||findPlayerContainer(target);" +
             "if(act==='togglePlay'){if(target.paused){var pr=target.play();if(pr&&typeof pr.catch==='function'){pr.catch(function(){});}}else{target.pause();}}" +
+            "else if(act==='pause'){target.pause();}" +
+            "else if(act==='play'){var prp=target.play();if(prp&&typeof prp.catch==='function'){prp.catch(function(){});}}" +
             "else if(act==='seekForward'){applySeek(target,cont,10);}" +
             "else if(act==='seekBack'){applySeek(target,cont,-10);}" +
             "else if(act==='seekTo'){applySeekTo(target,cont,parseFloat(arg));}" +

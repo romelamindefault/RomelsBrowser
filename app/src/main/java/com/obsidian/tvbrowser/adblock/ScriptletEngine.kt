@@ -51,14 +51,10 @@ object ScriptletEngine {
     fun buildDocumentStartScript(
         adblockEnabled: Boolean,
         scriptletsEnabled: Boolean,
-        viewMode: BrowserViewMode,
-        codecGuardScript: String = ""
+        viewMode: BrowserViewMode
     ): String {
         val sb = StringBuilder(8192)
         sb.append(WebViewScripts.buildViewModeScript(viewMode))
-        if (codecGuardScript.isNotBlank()) {
-            sb.append(codecGuardScript)
-        }
         sb.append(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT)
         if (adblockEnabled && scriptletsEnabled) {
             sb.append("(function(){try{")

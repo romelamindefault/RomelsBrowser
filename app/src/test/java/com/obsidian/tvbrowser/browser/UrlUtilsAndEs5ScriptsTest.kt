@@ -60,8 +60,6 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildCosmeticCssScript(".ad-banner,.promo{display:none!important;}"),
             WebViewScripts.buildCosmeticCssScript(""),
             WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT,
-            WebViewScripts.buildHardwareCodecGuardScript(true, true, false, true),
-            WebViewScripts.buildHardwareCodecGuardScript(false, false, false, false),
             WebViewScripts.buildSetAdblockEnabledScript(true),
             WebViewScripts.buildSetAdblockEnabledScript(false),
             WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT,
@@ -69,6 +67,8 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildRevealVideoControlsScript(0.5f, 0.5f),
             WebViewScripts.QUERY_VIDEO_STATE_SCRIPT,
             WebViewScripts.buildWebFullscreenControlScript("togglePlay"),
+            WebViewScripts.buildWebFullscreenControlScript("pause"),
+            WebViewScripts.buildWebFullscreenControlScript("play"),
             WebViewScripts.buildWebFullscreenControlScript("seekTo", "45"),
             WebViewScripts.buildWebFullscreenControlScript("setQuality", "hd2160"),
             WebViewScripts.buildWebFullscreenControlScript("cycleAspect"),
@@ -103,17 +103,14 @@ class UrlUtilsAndEs5ScriptsTest {
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsVideoControl"))
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsRunVideoControl"))
         assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("seekable"))
+        assertTrue(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("currentSrc"))
+        assertTrue(WebViewScripts.buildWebFullscreenControlScript("pause").contains("act==='pause'"))
+        assertTrue(WebViewScripts.buildWebFullscreenControlScript("play").contains("act==='play'"))
         assertTrue(WebViewScripts.buildWebFullscreenControlScript("seekForward").contains("__romelsRunVideoControl"))
         assertTrue(WebViewScripts.buildWebFullscreenControlScript("seekForward").contains("seekable"))
         assertTrue(WebViewScripts.buildWebFullscreenControlScript("seekForward").contains("__romelsVideoControl"))
         assertFalse(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT.contains("__romelsAutoFs"))
         assertTrue(ScriptletEngine.buildDocumentStartScript(false, false, BrowserViewMode.DESKTOP).contains("__romelsVideoTouchInstalled"))
-        val codecGuard = WebViewScripts.buildHardwareCodecGuardScript(true, true, false, true)
-        assertTrue(codecGuard.contains("isTypeSupported"))
-        assertTrue(codecGuard.contains("canPlayType"))
-        assertTrue(codecGuard.contains("decodingInfo"))
-        assertTrue(codecGuard.contains("av01"))
-        assertTrue(codecGuard.contains("vp09.02"))
     }
 
     @Test

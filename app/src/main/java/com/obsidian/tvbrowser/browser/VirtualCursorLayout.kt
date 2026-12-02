@@ -222,7 +222,6 @@ class VirtualCursorLayout(context: Context) : FrameLayout(context) {
 
     init {
         setWillNotDraw(false)
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         addView(
             webView,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)

@@ -83,6 +83,86 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // -1. Opt-in Native 4K Media3 ExoPlayer overlay key handling
+        if (controller.isNativePlayerActive) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) return true
+                    if (event.action == KeyEvent.ACTION_UP) {
+                        controller.nativePlayerBackHandler?.invoke()
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_MENU -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        controller.nativePlayerActionHandler?.invoke("toggleHud")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_PLAY,
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        controller.nativePlayerActionHandler?.invoke("togglePlay")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        controller.nativePlayerActionHandler?.invoke("seekBack")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        controller.nativePlayerActionHandler?.invoke("seekForward")
+                    }
+                    return true
+                }
+            }
+
+            if (controller.isNativeHudOpen) {
+                return super.dispatchKeyEvent(event)
+            }
+
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        controller.nativePlayerActionHandler?.invoke("showHud")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        controller.nativePlayerActionHandler?.invoke("seekBack")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        controller.nativePlayerActionHandler?.invoke("seekForward")
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER -> {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        controller.nativePlayerActionHandler?.invoke("togglePlayAndShowIfPaused")
+                    }
+                    return true
+                }
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
         // 0. Brave-style HTML5 Fullscreen: MENU toggles HUD, BACK exits fullscreen cleanly, cursor controls native site player
         if (controller.isAnyVideoFullscreen) {
             when (event.keyCode) {
@@ -259,6 +339,10 @@ class MainActivity : ComponentActivity() {
     private fun handleShortBack() {
         controller.activeTextExitCallback?.let { exitText ->
             exitText()
+            return
+        }
+        if (controller.isNativePlayerActive) {
+            controller.nativePlayerBackHandler?.invoke()
             return
         }
         if (controller.isAnyVideoFullscreen) {

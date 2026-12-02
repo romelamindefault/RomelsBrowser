@@ -89,7 +89,8 @@ data class FullscreenVideoState(
     val hasCaptions: Boolean = false,
     val currentQualityLabel: String = "Auto",
     val qualities: List<VideoQualityOption> = emptyList(),
-    val hasSettingsButton: Boolean = false
+    val hasSettingsButton: Boolean = false,
+    val currentSrc: String = ""
 )
 
 fun parseFullscreenVideoState(rawJsResult: String?): FullscreenVideoState {
@@ -130,7 +131,8 @@ fun parseFullscreenVideoState(rawJsResult: String?): FullscreenVideoState {
             hasCaptions = unwrapped.optBoolean("hasCaptions", false),
             currentQualityLabel = unwrapped.optString("qualityLabel", "Auto").ifBlank { "Auto" },
             qualities = qualityList,
-            hasSettingsButton = unwrapped.optBoolean("hasSettings", false)
+            hasSettingsButton = unwrapped.optBoolean("hasSettings", false),
+            currentSrc = unwrapped.optString("currentSrc", "")
         )
     }.getOrDefault(FullscreenVideoState())
 }
@@ -145,6 +147,8 @@ fun WebFullscreenHud(
     showQualityPicker: Boolean,
     interactionTick: Int,
     videoState: FullscreenVideoState,
+    native4kAvailable: Boolean,
+    isLaunchingNative4k: Boolean,
     externalToast: String?,
     externalToastTick: Int,
     onBumpMenu: () -> Unit,
@@ -154,6 +158,7 @@ fun WebFullscreenHud(
     onAction: (action: String, arg: String?) -> Unit,
     onSeekTo: (Double) -> Unit,
     onSkipAd: () -> Unit,
+    onLaunchNative4k: () -> Unit,
     onSwitchToMouse: () -> Unit,
     onExitFullscreen: () -> Unit
 ) {
@@ -173,6 +178,7 @@ fun WebFullscreenHud(
     val rewindFocus = remember { FocusRequester() }
     val playPauseFocus = remember { FocusRequester() }
     val forwardFocus = remember { FocusRequester() }
+    val native4kFocus = remember { FocusRequester() }
     val qualityFocus = remember { FocusRequester() }
     val captionsFocus = remember { FocusRequester() }
     val speedFocus = remember { FocusRequester() }
@@ -243,8 +249,9 @@ fun WebFullscreenHud(
         else -> "Fit"
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (localToast != null) {
+    if (isMenuOpen || localToast != null) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (localToast != null) {
             Box(
                 modifier = Modifier
                     .align(if (isMenuOpen) Alignment.TopCenter else Alignment.Center)
@@ -412,7 +419,7 @@ fun WebFullscreenHud(
                                     up = seekBarFocus
                                     down = FocusRequester.Cancel
                                     left = playPauseFocus
-                                    right = qualityFocus
+                                    right = native4kFocus
                                 },
                             onClick = {
                                 onAction("seekForward", null)
@@ -423,21 +430,41 @@ fun WebFullscreenHud(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        HudPillButton(
+                            label = if (isLaunchingNative4k) "Loading..." else "Native 4K",
+                            focusScale = focusScale,
+                            highlighted = native4kAvailable || isLaunchingNative4k,
+                            modifier = Modifier
+                                .width(84.dp)
+                                .focusRequester(native4kFocus)
+                                .focusProperties {
+                                    up = seekBarFocus
+                                    down = FocusRequester.Cancel
+                                    left = forwardFocus
+                                    right = qualityFocus
+                                },
+                            onClick = {
+                                if (!isLaunchingNative4k) {
+                                    onLaunchNative4k()
+                                    onBumpMenu()
+                                }
+                            }
+                        )
                         HudPillButton(
                             label = videoState.currentQualityLabel,
                             icon = ObsidianIcons.Tune,
                             focusScale = focusScale,
                             highlighted = showQualityPicker,
                             modifier = Modifier
-                                .width(84.dp)
+                                .width(76.dp)
                                 .focusRequester(qualityFocus)
                                 .focusProperties {
                                     up = seekBarFocus
                                     down = FocusRequester.Cancel
-                                    left = forwardFocus
+                                    left = native4kFocus
                                     right = captionsFocus
                                 },
                             onClick = {
@@ -575,7 +602,7 @@ fun WebFullscreenHud(
                             focusScale = focusScale,
                             highlighted = true,
                             modifier = Modifier
-                                .width(54.dp)
+                                .width(50.dp)
                                 .focusRequester(skipAdFocus)
                                 .focusProperties {
                                     up = seekBarFocus
@@ -593,7 +620,7 @@ fun WebFullscreenHud(
                             label = "Mouse",
                             focusScale = focusScale,
                             modifier = Modifier
-                                .width(64.dp)
+                                .width(60.dp)
                                 .focusRequester(mouseFocus)
                                 .focusProperties {
                                     up = seekBarFocus
@@ -606,7 +633,7 @@ fun WebFullscreenHud(
                         HudCircleButton(
                             icon = ObsidianIcons.Close,
                             contentDescription = "Exit Fullscreen",
-                            size = 36.dp,
+                            size = 34.dp,
                             iconSize = 16.dp,
                             focusScale = focusScale,
                             modifier = Modifier
@@ -640,11 +667,12 @@ fun WebFullscreenHud(
                 )
             }
         }
+        }
     }
 }
 
 @Composable
-private fun VideoProgressSeekBar(
+internal fun VideoProgressSeekBar(
     currentTimeSec: Double,
     durationSec: Double,
     bufferedSec: Double,
@@ -767,7 +795,7 @@ private fun VideoProgressSeekBar(
 }
 
 @Composable
-private fun QualityPickerPopup(
+internal fun QualityPickerPopup(
     qualities: List<VideoQualityOption>,
     focusScale: Float,
     onSelect: (VideoQualityOption) -> Unit,
@@ -873,7 +901,7 @@ private fun QualityPickerPopup(
 }
 
 @Composable
-private fun StatusChip(text: String, bg: Color, fg: Color) {
+internal fun StatusChip(text: String, bg: Color, fg: Color) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
@@ -891,7 +919,7 @@ private fun StatusChip(text: String, bg: Color, fg: Color) {
 }
 
 @Composable
-private fun HudPillButton(
+internal fun HudPillButton(
     label: String,
     focusScale: Float,
     onClick: () -> Unit,
@@ -946,7 +974,7 @@ private fun HudPillButton(
 }
 
 @Composable
-private fun HudCircleButton(
+internal fun HudCircleButton(
     icon: ImageVector,
     contentDescription: String,
     size: Dp,
@@ -988,7 +1016,7 @@ private fun HudCircleButton(
     }
 }
 
-private fun formatMediaTime(seconds: Double): String {
+internal fun formatMediaTime(seconds: Double): String {
     val total = seconds.coerceAtLeast(0.0).toLong()
     val h = total / 3600L
     val m = (total % 3600L) / 60L
@@ -1000,7 +1028,7 @@ private fun formatMediaTime(seconds: Double): String {
     }
 }
 
-private fun formatSpeedBadge(speed: Double): String {
+internal fun formatSpeedBadge(speed: Double): String {
     val r = (speed * 100.0).roundToInt() / 100.0
     return if (abs(r - r.toLong()) < 0.01) "${r.toLong()}x" else "${r}x"
 }

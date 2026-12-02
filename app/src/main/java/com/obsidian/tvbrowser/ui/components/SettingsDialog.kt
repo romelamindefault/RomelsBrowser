@@ -68,7 +68,6 @@ fun SettingsDialog(
     updateStatusMessage: String?,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
-    onToggleVideo4kCodecGuard: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -205,7 +204,6 @@ fun SettingsDialog(
                     tabBarFocus = tab0Focus,
                     onSelectSpeedMode = onSelectSpeedMode,
                     onToggleWebpageBoost = onToggleWebpageBoost,
-                    onToggleVideo4kCodecGuard = onToggleVideo4kCodecGuard,
                     onSelectViewMode = onSelectViewMode,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onClearBrowsingData = onClearBrowsingData
@@ -283,7 +281,6 @@ private fun GeneralAndSpeedTab(
     tabBarFocus: FocusRequester,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
-    onToggleVideo4kCodecGuard: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit
@@ -348,14 +345,6 @@ private fun GeneralAndSpeedTab(
             checked = settings.webpageBoostEnabled,
             focusScale = focusScale,
             onClick = { onToggleWebpageBoost(!settings.webpageBoostEnabled) }
-        )
-
-        ToggleRow(
-            title = "4K Hardware Codec & Color Fix",
-            subtitle = "Prevents software AV1 stutter & 10-bit HDR color glitches in WebView",
-            checked = settings.video4kCodecGuardEnabled,
-            focusScale = focusScale,
-            onClick = { onToggleVideo4kCodecGuard(!settings.video4kCodecGuardEnabled) }
         )
 
         Column {
@@ -757,6 +746,7 @@ private fun RemoteControlsTab() {
         ControlHintRow("OK / Center", "Click at cursor; single tap video to Play/Pause")
         ControlHintRow("Double-Tap OK on Video", "Toggle fullscreen video ON / OFF")
         ControlHintRow("Fullscreen Up / Down / Menu", "Open AnantPlay TV player bar (timeline, quality, CC, speed, aspect)")
+        ControlHintRow("Fullscreen 'Native 4K'", "Play 4K video in hardware Media3 ExoPlayer (smooth, true color)")
         ControlHintRow("Fullscreen Left / Right", "Seek -10s / +10s while playing (use Mouse button for free cursor)")
         ControlHintRow("Menu or Long-Press Back", "Toggle Floating Overlay Bar while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Floating Overlay Bar when scrolled to top")

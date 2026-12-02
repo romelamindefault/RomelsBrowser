@@ -72,6 +72,5 @@ data class BrowserSettings(
     val searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO,
     val viewMode: BrowserViewMode = BrowserViewMode.DESKTOP,
     val adblockEnabled: Boolean = true,
-    val scriptletsEnabled: Boolean = true,
-    val video4kCodecGuardEnabled: Boolean = true
+    val scriptletsEnabled: Boolean = true
 )
