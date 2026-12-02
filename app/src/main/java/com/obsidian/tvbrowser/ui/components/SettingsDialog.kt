@@ -68,6 +68,7 @@ fun SettingsDialog(
     updateStatusMessage: String?,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
+    onToggleNativePlayer: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -204,6 +205,7 @@ fun SettingsDialog(
                     tabBarFocus = tab0Focus,
                     onSelectSpeedMode = onSelectSpeedMode,
                     onToggleWebpageBoost = onToggleWebpageBoost,
+                    onToggleNativePlayer = onToggleNativePlayer,
                     onSelectViewMode = onSelectViewMode,
                     onSelectSearchEngine = onSelectSearchEngine,
                     onClearBrowsingData = onClearBrowsingData
@@ -281,6 +283,7 @@ private fun GeneralAndSpeedTab(
     tabBarFocus: FocusRequester,
     onSelectSpeedMode: (SpeedMode) -> Unit,
     onToggleWebpageBoost: (Boolean) -> Unit,
+    onToggleNativePlayer: (Boolean) -> Unit,
     onSelectViewMode: (BrowserViewMode) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit
@@ -345,6 +348,14 @@ private fun GeneralAndSpeedTab(
             checked = settings.webpageBoostEnabled,
             focusScale = focusScale,
             onClick = { onToggleWebpageBoost(!settings.webpageBoostEnabled) }
+        )
+
+        ToggleRow(
+            title = "Native 4K Hardware Player (ExoPlayer)",
+            subtitle = "Auto-opens HLS/DASH/MP4 video streams in hardware SurfaceView for true colors & smooth UI",
+            checked = settings.nativePlayerEnabled,
+            focusScale = focusScale,
+            onClick = { onToggleNativePlayer(!settings.nativePlayerEnabled) }
         )
 
         Column {
@@ -745,6 +756,7 @@ private fun RemoteControlsTab() {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
         ControlHintRow("OK / Center", "Click at cursor (opens keyboard in text fields)")
         ControlHintRow("Fullscreen Video", "Hardware GeckoView player; cursor auto-hides after 2.5s (move D-pad to reveal controls)")
+        ControlHintRow("Native 4K Player", "Left/Right skips 10s, OK pauses, Up/Down opens HUD (Quality/CC/Speed/Aspect), Back exits")
         ControlHintRow("Menu or Long-Press Back", "Toggle Brave Multi-Tab Bar & Shields overlay while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Multi-Tab & Shields Bar when scrolled to top")
         ControlHintRow("Back", "Exit fullscreen video -> Close modal/overlay -> Tab Back -> Home -> Exit")

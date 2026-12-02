@@ -124,6 +124,20 @@
       }
       return false;
     }
+    if (msg.type === "pauseAllVideos") {
+      try {
+        const els = document.querySelectorAll("video, audio");
+        for (let i = 0; i < els.length; i++) {
+          if (typeof els[i].pause === "function") {
+            els[i].pause();
+          }
+        }
+        if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+          document.exitFullscreen().catch(() => {});
+        }
+      } catch (_) {}
+      return false;
+    }
     return false;
   });
 

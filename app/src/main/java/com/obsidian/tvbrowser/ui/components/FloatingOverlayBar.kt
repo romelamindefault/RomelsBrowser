@@ -63,6 +63,8 @@ fun FloatingOverlayBar(
     viewMode: BrowserViewMode,
     adblockEnabled: Boolean,
     pageBlockedCount: Int,
+    hasDetectedStream: Boolean,
+    onOpenNativePlayer: () -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
@@ -305,6 +307,48 @@ fun FloatingOverlayBar(
                     onClick = onToggleFavorite,
                     modifier = Modifier.focusRequester(initialFocus)
                 )
+
+                // Quick manual launch into Native Hardware 4K Player when a stream has been detected
+                if (hasDetectedStream) {
+                    Surface(
+                        onClick = onOpenNativePlayer,
+                        modifier = Modifier
+                            .height(40.dp)
+                            .focusProperties { up = tabRowFocus },
+                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
+                        colors = obsidianSurfaceColors(
+                            containerColor = ObsidianColors.Accent.copy(alpha = 0.16f),
+                            focusedContainerColor = ObsidianColors.SurfaceFocused
+                        ),
+                        border = obsidianSurfaceBorder(
+                            focusedColor = ObsidianColors.FocusRing,
+                            defaultColor = ObsidianColors.Accent,
+                            radiusDp = 10
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = ObsidianIcons.Play,
+                                contentDescription = "Open Native 4K Player",
+                                tint = ObsidianColors.Accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "4K Player",
+                                color = ObsidianColors.Accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
 
                 // Quick Website View Mode toggle (Desktop / Mobile / TV)
                 val modeIcon = when (viewMode) {

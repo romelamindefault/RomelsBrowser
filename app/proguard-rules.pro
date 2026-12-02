@@ -16,3 +16,7 @@
 -keep class org.mozilla.geckoview.** { *; }
 -dontwarn org.mozilla.gecko.**
 -dontwarn org.mozilla.geckoview.**
+
+# Keep AndroidX Media3 (ExoPlayer) classes
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**

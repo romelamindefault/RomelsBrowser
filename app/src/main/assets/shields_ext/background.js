@@ -82,6 +82,15 @@
               isEditable: !!(resp && resp.isEditable)
             });
           });
+        } else if (msg.type === "pausePageMedia") {
+          try {
+            browser.tabs.query({ active: true }).then((tabs) => {
+              const tab = tabs && tabs.length > 0 ? tabs[0] : null;
+              if (tab && typeof tab.id === "number") {
+                browser.tabs.sendMessage(tab.id, { type: "pauseAllVideos" }).catch(() => {});
+              }
+            }, () => {});
+          } catch (_) {}
         }
       });
       nativePort.onDisconnect.addListener(() => {
@@ -264,6 +273,130 @@
     }
     return false;
   });
+
+  // Non-blocking stream sniffer (HLS / DASH / full progressive video) for AnantPlay-style Media3 handoff
+  const recentRequestHeaders = new Map();
+  const recentlyEmittedStreams = new Map();
+  const SKIPPED_TYPES = new Set(["image", "stylesheet", "font", "script", "main_frame", "beacon", "ping", "csp_report"]);
+  const IGNORED_EXTS = [".ts", ".m4s", ".vtt", ".srt", ".key", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".js", ".css", ".json", ".woff", ".woff2"];
+  const AD_KEYWORDS = ["doubleclick", "googlesyndication", "imasdk", "vast", "preroll", "midroll", "adservice", "popads", "exoclick", "juicyads", "trafficjunky"];
+
+  function isExcludedStreamHost(host) {
+    return (
+      host === "youtube.com" || host.endsWith(".youtube.com") ||
+      host === "youtu.be" ||
+      host === "googlevideo.com" || host.endsWith(".googlevideo.com") ||
+      host === "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+    );
+  }
+
+  function classifyMediaResponse(url, contentType, contentLength, statusCode) {
+    if (statusCode < 200 || statusCode > 206) return null;
+    const host = extractHost(url);
+    if (!host || isExcludedStreamHost(host)) return null;
+
+    const lower = url.toLowerCase();
+    for (let i = 0; i < AD_KEYWORDS.length; i++) {
+      if (lower.indexOf(AD_KEYWORDS[i]) >= 0) return null;
+    }
+
+    const qIdx = lower.indexOf("?");
+    const path = (qIdx >= 0 ? lower.slice(0, qIdx) : lower).split("#")[0];
+    for (let i = 0; i < IGNORED_EXTS.length; i++) {
+      if (path.endsWith(IGNORED_EXTS[i])) return null;
+    }
+
+    const mime = (contentType || "").split(";")[0].trim().toLowerCase();
+    if (path.endsWith(".m3u8") || mime.indexOf("mpegurl") >= 0) {
+      return "application/x-mpegURL";
+    }
+    if (path.endsWith(".mpd") || mime.indexOf("dash+xml") >= 0) {
+      return "application/dash+xml";
+    }
+
+    const isProgExt =
+      path.endsWith(".mp4") || path.endsWith(".mkv") ||
+      path.endsWith(".webm") || path.endsWith(".mov") || path.endsWith(".m4v");
+    const isProgMime = mime.startsWith("video/") && mime !== "video/mp2t" && mime !== "video/iso.segment";
+    if (isProgExt || isProgMime) {
+      if (contentLength > 0 && contentLength < 2000000) return null;
+      return mime.startsWith("video/") ? mime : "video/mp4";
+    }
+    return null;
+  }
+
+  browser.webRequest.onBeforeSendHeaders.addListener(
+    (details) => {
+      if (!details || !details.requestId || SKIPPED_TYPES.has(details.type)) return;
+      const rawHeaders = details.requestHeaders || [];
+      const captured = {};
+      for (let i = 0; i < rawHeaders.length; i++) {
+        const h = rawHeaders[i];
+        if (!h || !h.name || !h.value) continue;
+        const nameLower = h.name.toLowerCase();
+        if (nameLower === "referer" || nameLower === "origin" || nameLower === "user-agent" || nameLower === "cookie") {
+          captured[nameLower] = h.value;
+        }
+      }
+      if (recentRequestHeaders.size >= 80) {
+        const oldestKey = recentRequestHeaders.keys().next().value;
+        if (oldestKey !== undefined) recentRequestHeaders.delete(oldestKey);
+      }
+      recentRequestHeaders.set(details.requestId, captured);
+    },
+    { urls: ["<all_urls>"] },
+    ["requestHeaders"]
+  );
+
+  browser.webRequest.onHeadersReceived.addListener(
+    (details) => {
+      if (!details || !details.url) return;
+      const cachedHeaders = details.requestId ? (recentRequestHeaders.get(details.requestId) || {}) : {};
+      if (details.requestId) recentRequestHeaders.delete(details.requestId);
+
+      if (SKIPPED_TYPES.has(details.type)) return;
+      const url = details.url;
+      if (!url.startsWith("http://") && !url.startsWith("https://")) return;
+
+      let contentType = "";
+      let contentLength = -1;
+      const respHeaders = details.responseHeaders || [];
+      for (let i = 0; i < respHeaders.length; i++) {
+        const h = respHeaders[i];
+        if (!h || !h.name) continue;
+        const n = h.name.toLowerCase();
+        if (n === "content-type") contentType = h.value || "";
+        else if (n === "content-length") {
+          const parsedLen = parseInt(h.value || "", 10);
+          if (!isNaN(parsedLen)) contentLength = parsedLen;
+        }
+      }
+
+      const detectedMime = classifyMediaResponse(url, contentType, contentLength, details.statusCode || 200);
+      if (!detectedMime) return;
+
+      const now = Date.now();
+      const prevTs = recentlyEmittedStreams.get(url) || 0;
+      if (now - prevTs < 1500) return;
+      if (recentlyEmittedStreams.size >= 40) {
+        const oldestUrl = recentlyEmittedStreams.keys().next().value;
+        if (oldestUrl !== undefined) recentlyEmittedStreams.delete(oldestUrl);
+      }
+      recentlyEmittedStreams.set(url, now);
+
+      postNative({
+        type: "streamDetected",
+        url: url,
+        mimeType: detectedMime,
+        headers: cachedHeaders,
+        pageUrl: details.documentUrl || details.originUrl || "",
+        statusCode: details.statusCode || 200,
+        contentLength: contentLength
+      });
+    },
+    { urls: ["<all_urls>"] },
+    ["responseHeaders"]
+  );
 
   connectPort();
 })();

@@ -9,6 +9,8 @@ import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.adblock.SurrogateType
 import com.obsidian.tvbrowser.browser.WebViewScripts
 import com.obsidian.tvbrowser.model.BrowserSettings
+import com.obsidian.tvbrowser.player.DetectedStream
+import com.obsidian.tvbrowser.player.StreamUrlClassifier
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.ContentBlocking
@@ -58,6 +60,9 @@ object GeckoEngineManager {
 
     @Volatile
     private var activeExtTabSession: GeckoSession? = null
+
+    @Volatile
+    var onStreamDetected: ((DetectedStream) -> Unit)? = null
 
     private val requestSeq = AtomicInteger(1)
     private val scrollCallbacks = ConcurrentHashMap<Int, (Boolean) -> Unit>()
@@ -202,6 +207,17 @@ object GeckoEngineManager {
         rt.storageController.clearData(StorageController.ClearFlags.ALL)
     }
 
+    fun pausePageMedia() {
+        mainHandler.post {
+            val port = activePort ?: return@post
+            runCatching {
+                port.postMessage(JSONObject().apply {
+                    put("type", "pausePageMedia")
+                })
+            }
+        }
+    }
+
     private fun buildContentBlockingSettings(enabled: Boolean): ContentBlocking.Settings {
         return ContentBlocking.Settings.Builder()
             .antiTracking(
@@ -285,6 +301,44 @@ object GeckoEngineManager {
                                 val cb = inputCallbacks.remove(id)
                                 if (cb != null) {
                                     mainHandler.post { cb(editable) }
+                                }
+                            }
+
+                            "streamDetected" -> {
+                                val rawUrl = obj.optString("url")
+                                if (rawUrl.isNotBlank()) {
+                                    val mime = obj.optString("mimeType").takeIf { it.isNotBlank() }
+                                    val contentLen = obj.optLong("contentLength", -1L)
+                                    val status = obj.optInt("statusCode", 200)
+                                    val classified = StreamUrlClassifier.classify(
+                                        url = rawUrl,
+                                        responseContentType = mime,
+                                        contentLength = contentLen,
+                                        statusCode = status
+                                    )
+                                    if (classified != null) {
+                                        val headersObj = obj.optJSONObject("headers")
+                                        val headerMap = buildMap {
+                                            if (headersObj != null) {
+                                                val keys = headersObj.keys()
+                                                while (keys.hasNext()) {
+                                                    val k = keys.next()
+                                                    val v = headersObj.optString(k)
+                                                    if (v.isNotBlank()) put(k, v)
+                                                }
+                                            }
+                                        }
+                                        val pageUrl = obj.optString("pageUrl")
+                                        val stream = DetectedStream(
+                                            url = rawUrl,
+                                            mimeType = classified.mimeType,
+                                            headers = headerMap,
+                                            pageUrl = pageUrl
+                                        )
+                                        mainHandler.post {
+                                            onStreamDetected?.invoke(stream)
+                                        }
+                                    }
                                 }
                             }
                         }

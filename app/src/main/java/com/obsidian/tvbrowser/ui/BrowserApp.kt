@@ -1,9 +1,11 @@
 package com.obsidian.tvbrowser.ui
 
 import android.app.Activity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -44,10 +46,14 @@ import com.obsidian.tvbrowser.gecko.BrowserTabManager
 import com.obsidian.tvbrowser.gecko.BrowserTabState
 import com.obsidian.tvbrowser.gecko.GeckoEngineManager
 import com.obsidian.tvbrowser.model.Favorite
+import com.obsidian.tvbrowser.player.DetectedStream
+import com.obsidian.tvbrowser.player.NativeVideoPlayerController
+import com.obsidian.tvbrowser.player.StreamUrlClassifier
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
 import com.obsidian.tvbrowser.ui.components.HomeScreen
+import com.obsidian.tvbrowser.ui.components.NativeVideoPlayerOverlay
 import com.obsidian.tvbrowser.ui.components.QrImportDialog
 import com.obsidian.tvbrowser.ui.components.SettingsDialog
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
@@ -60,7 +66,9 @@ import kotlinx.coroutines.withContext
 
 class BrowserController {
     var cursorLayout: GeckoVirtualCursorLayout? = null
+    var nativePlayerHost: FrameLayout? = null
     var tabManager: BrowserTabManager? = null
+    var nativePlayerController: NativeVideoPlayerController? = null
 
     var isHomeScreen by mutableStateOf(true)
     var pendingNewTab by mutableStateOf(false)
@@ -72,9 +80,16 @@ class BrowserController {
     var showQrModal by mutableStateOf(false)
     var editingFavorite by mutableStateOf<Favorite?>(null)
     var isVideoFullscreen by mutableStateOf(false)
+    var activeNativeStream by mutableStateOf<DetectedStream?>(null)
+    var lastDetectedStream by mutableStateOf<DetectedStream?>(null)
 
     var activeTextExitCallback: (() -> Unit)? = null
+    var nativePlayerKeyHandler: ((KeyEvent) -> Boolean)? = null
     var focusRecoveryTick by mutableIntStateOf(0)
+    val dismissedStreamKeys = mutableSetOf<String>()
+
+    val isNativePlayerActive: Boolean
+        get() = activeNativeStream != null
 
     val hasAnyModalOpen: Boolean
         get() = showQrModal || showAddFavorite || editingFavorite != null || showSettings || showFavoritesModal
@@ -131,12 +146,18 @@ fun BrowserApp(
 
     var latestAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
     var latestViewMode by remember { mutableStateOf(settings.viewMode) }
+    var latestNativePlayerEnabled by remember { mutableStateOf(settings.nativePlayerEnabled) }
     latestAdblockEnabled = settings.adblockEnabled
     latestViewMode = settings.viewMode
+    latestNativePlayerEnabled = settings.nativePlayerEnabled
 
     val runtime = remember {
         GeckoEngineManager.ensureInitialized(context, adblockEngine, settings)
     }
+    val nativePlayerController = remember {
+        NativeVideoPlayerController(context).also { controller.nativePlayerController = it }
+    }
+    val nativePlayerState by nativePlayerController.uiState.collectAsState()
     val tabManager = remember(runtime) {
         BrowserTabManager(
             runtime = runtime,
@@ -212,12 +233,49 @@ fun BrowserApp(
 
     var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
     var rootHasFocus by remember { mutableStateOf(false) }
+    var lastBasePageUrl by remember { mutableStateOf("") }
+
+    fun openNativePlayer(stream: DetectedStream) {
+        val host = controller.nativePlayerHost ?: return
+        val tabTitle = tabManager.getActiveTabState()?.title?.takeIf {
+            it.isNotBlank() && it != "New Tab"
+        }.orEmpty()
+        val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
+
+        GeckoEngineManager.pausePageMedia()
+        controller.showOverlay = false
+        controller.showFavoritesModal = false
+        controller.showAddFavorite = false
+        controller.editingFavorite = null
+        controller.showSettings = false
+        controller.exitVideoFullscreen()
+        tabManager.getActiveSession()?.setActive(false)
+        controller.cursorLayout?.visibility = View.GONE
+        host.visibility = View.VISIBLE
+        controller.activeNativeStream = enriched
+        nativePlayerController.attachAndPlay(host, enriched)
+    }
+
+    fun closeNativePlayer(markDismissed: Boolean = true) {
+        val current = controller.activeNativeStream
+        if (markDismissed && current != null) {
+            controller.dismissedStreamKeys += StreamUrlClassifier.deduplicationKey(current.url)
+        }
+        nativePlayerController.release(controller.nativePlayerHost)
+        controller.activeNativeStream = null
+        controller.nativePlayerHost?.visibility = View.GONE
+        controller.cursorLayout?.visibility = View.VISIBLE
+        tabManager.getActiveSession()?.setActive(true)
+    }
 
     fun navigateTo(rawInput: String) {
         val target = UrlUtils.adaptUrlForViewMode(
             UrlUtils.resolveInputToUrl(rawInput, settings.searchEngine),
             settings.viewMode
         )
+        closeNativePlayer(markDismissed = false)
+        controller.lastDetectedStream = null
+        controller.dismissedStreamKeys.clear()
         controller.isHomeScreen = false
         controller.showOverlay = false
         controller.showFavoritesModal = false
@@ -236,6 +294,39 @@ fun BrowserApp(
         controller.cursorLayout?.attachSession(session)
     }
 
+    LaunchedEffect(currentUrl) {
+        val baseUrl = currentUrl.substringBefore('#')
+        if (baseUrl != lastBasePageUrl) {
+            lastBasePageUrl = baseUrl
+            controller.lastDetectedStream = null
+            controller.dismissedStreamKeys.clear()
+        }
+    }
+
+    DisposableEffect(tabManager) {
+        GeckoEngineManager.onStreamDetected = { stream ->
+            val tabTitle = tabManager.getActiveTabState()?.title?.takeIf {
+                it.isNotBlank() && it != "New Tab"
+            }.orEmpty()
+            val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
+            controller.lastDetectedStream = enriched
+
+            if (latestNativePlayerEnabled &&
+                !controller.isHomeScreen &&
+                !controller.isNativePlayerActive &&
+                !controller.hasAnyModalOpen
+            ) {
+                val key = StreamUrlClassifier.deduplicationKey(enriched.url)
+                if (key !in controller.dismissedStreamKeys) {
+                    openNativePlayer(enriched)
+                }
+            }
+        }
+        onDispose {
+            GeckoEngineManager.onStreamDetected = null
+        }
+    }
+
     LaunchedEffect(pendingExternalUrl) {
         if (!pendingExternalUrl.isNullOrBlank()) {
             controller.pendingNewTab = true
@@ -249,11 +340,12 @@ fun BrowserApp(
         GeckoEngineManager.notifyRulesReloaded()
     }
 
-    // Keep screen on and hide system bars during fullscreen video playback
-    LaunchedEffect(controller.isVideoFullscreen) {
+    // Keep screen on and hide system bars during fullscreen video playback (GeckoView or Native ExoPlayer)
+    val isAnyFullscreenVideo = controller.isVideoFullscreen || controller.isNativePlayerActive
+    LaunchedEffect(isAnyFullscreenVideo) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        if (controller.isVideoFullscreen) {
+        if (isAnyFullscreenVideo) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -267,20 +359,26 @@ fun BrowserApp(
     val allowGeckoFocus = !controller.isHomeScreen &&
         !controller.showOverlay &&
         !controller.hasAnyModalOpen &&
-        !controller.isVideoFullscreen
+        !controller.isVideoFullscreen &&
+        !controller.isNativePlayerActive
 
-    val showVirtualCursor = allowGeckoFocus || controller.isVideoFullscreen
+    val showVirtualCursor = !controller.isNativePlayerActive && (allowGeckoFocus || controller.isVideoFullscreen)
 
     LaunchedEffect(
         showVirtualCursor,
         allowGeckoFocus,
         controller.isHomeScreen,
-        controller.isVideoFullscreen
+        controller.isVideoFullscreen,
+        controller.isNativePlayerActive
     ) {
         controller.cursorLayout?.let { cl ->
             cl.isVideoFullscreen = controller.isVideoFullscreen
             cl.setCursorEnabled(showVirtualCursor)
-            syncCursorLayoutFocus(cl, allowGeckoFocus || controller.isVideoFullscreen)
+            syncCursorLayoutFocus(
+                cl = cl,
+                allowGeckoFocus = !controller.isNativePlayerActive && (allowGeckoFocus || controller.isVideoFullscreen),
+                hideForNativePlayer = controller.isNativePlayerActive
+            )
         }
     }
 
@@ -316,6 +414,7 @@ fun BrowserApp(
 
     DisposableEffect(Unit) {
         onDispose {
+            nativePlayerController.release(controller.nativePlayerHost)
             tabManager.closeAllSessions()
         }
     }
@@ -354,6 +453,24 @@ fun BrowserApp(
                     }
                 }
         ) {
+            // Native 4K Hardware Player HUD (mounts transparently over PlayerView SurfaceView)
+            if (controller.isNativePlayerActive) {
+                NativeVideoPlayerOverlay(
+                    uiState = nativePlayerState,
+                    onTogglePlayPause = { nativePlayerController.togglePlayPause() },
+                    onSeekBy = { delta -> nativePlayerController.seekBy(delta) },
+                    onSelectQuality = { id -> nativePlayerController.selectQuality(id) },
+                    onSelectAudio = { id -> nativePlayerController.selectAudio(id) },
+                    onSelectSubtitle = { id -> nativePlayerController.selectSubtitle(id) },
+                    onCycleSpeed = { nativePlayerController.cycleSpeed() },
+                    onCycleAspectRatio = { nativePlayerController.cycleAspectRatio() },
+                    onToggleMute = { nativePlayerController.toggleMute() },
+                    onRetry = { nativePlayerController.retry() },
+                    onExitToWebPlayer = { closeNativePlayer(markDismissed = true) },
+                    onRegisterKeyHandler = { handler -> controller.nativePlayerKeyHandler = handler }
+                )
+            }
+
             // Thin 2dp top loading progress hairline while browsing
             if (!controller.isHomeScreen &&
                 !controller.isVideoFullscreen &&
@@ -422,6 +539,10 @@ fun BrowserApp(
                     viewMode = settings.viewMode,
                     adblockEnabled = settings.adblockEnabled,
                     pageBlockedCount = pageBlockedCount,
+                    hasDetectedStream = controller.lastDetectedStream != null,
+                    onOpenNativePlayer = {
+                        controller.lastDetectedStream?.let { openNativePlayer(it) }
+                    },
                     onSelectTab = { tabId ->
                         controller.pendingNewTab = false
                         val session = tabManager.selectTab(tabId)
@@ -512,6 +633,7 @@ fun BrowserApp(
                     updateStatusMessage = updateStatusMessage,
                     onSelectSpeedMode = { settingsRepo.setSpeedMode(it) },
                     onToggleWebpageBoost = { settingsRepo.setWebpageBoostEnabled(it) },
+                    onToggleNativePlayer = { settingsRepo.setNativePlayerEnabled(it) },
                     onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {
@@ -610,11 +732,13 @@ fun BrowserApp(
 
 private fun syncCursorLayoutFocus(
     cl: GeckoVirtualCursorLayout,
-    allowGeckoFocus: Boolean
+    allowGeckoFocus: Boolean,
+    hideForNativePlayer: Boolean
 ) {
-    // Keep GeckoView always View.VISIBLE so its hardware SurfaceView never detaches or goes black
-    if (cl.visibility != View.VISIBLE) {
-        cl.visibility = View.VISIBLE
+    // Keep GeckoView visible during normal browsing; hide while native SurfaceView player owns the screen
+    val desiredVisibility = if (hideForNativePlayer) View.GONE else View.VISIBLE
+    if (cl.visibility != desiredVisibility) {
+        cl.visibility = desiredVisibility
     }
     val targetDesc = if (allowGeckoFocus) {
         ViewGroup.FOCUS_AFTER_DESCENDANTS

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -61,6 +62,10 @@ class MainActivity : ComponentActivity() {
         extractExternalUrl(intent)?.let { pendingExternalUrl = it }
 
         val cursorLayout = GeckoVirtualCursorLayout(this)
+        val nativePlayerHost = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.BLACK)
+        }
         val composeView = ComposeView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -69,6 +74,13 @@ class MainActivity : ComponentActivity() {
         val rootContainer = FrameLayout(this).apply {
             addView(
                 cursorLayout,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            addView(
+                nativePlayerHost,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -84,6 +96,7 @@ class MainActivity : ComponentActivity() {
         }
 
         controller.cursorLayout = cursorLayout
+        controller.nativePlayerHost = nativePlayerHost
         setContentView(rootContainer)
 
         composeView.setContent {
@@ -114,6 +127,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // -1. Native Media3 Hardware 4K Player handles TV remote keys directly
+        if (controller.isNativePlayerActive) {
+            if (controller.nativePlayerKeyHandler?.invoke(event) == true) {
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
         // 0. GeckoView Fullscreen Video: Back exits fullscreen; D-pad & OK drive cursor over GeckoView
         if (controller.isVideoFullscreen) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
@@ -225,8 +246,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (controller.isNativePlayerActive) {
+            controller.nativePlayerController?.pause()
+        }
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(backLongPressRunnable)
+        controller.nativePlayerController?.release(controller.nativePlayerHost)
         GeckoEngineManager.setActiveTabSession(null)
         adblockEngine.shutdown()
         super.onDestroy()
