@@ -53,9 +53,8 @@ object ScriptletEngine {
         scriptletsEnabled: Boolean,
         viewMode: BrowserViewMode
     ): String {
-        val sb = StringBuilder(8192)
+        val sb = StringBuilder(4096)
         sb.append(WebViewScripts.buildViewModeScript(viewMode))
-        sb.append(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT)
         if (adblockEnabled && scriptletsEnabled) {
             sb.append("(function(){try{")
             appendCoreBootScript(sb)

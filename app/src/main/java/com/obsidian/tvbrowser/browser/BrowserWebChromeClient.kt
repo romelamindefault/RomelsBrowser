@@ -1,5 +1,6 @@
 package com.obsidian.tvbrowser.browser
 
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -7,7 +8,7 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 
 class BrowserWebChromeClient(
-    private val fullscreenContainer: FrameLayout,
+    private val decorRoot: FrameLayout,
     private val onProgressChangedCallback: (Int) -> Unit,
     private val onTitleReceivedCallback: (String) -> Unit,
     private val onFullscreenChanged: (Boolean) -> Unit
@@ -15,9 +16,13 @@ class BrowserWebChromeClient(
 
     private var customView: View? = null
     private var customViewCallback: CustomViewCallback? = null
+    private var fullscreenHost: FullscreenVideoHost? = null
 
     val isInFullscreenVideo: Boolean
         get() = customView != null
+
+    fun handleFullscreenKeyEvent(event: KeyEvent): Boolean =
+        fullscreenHost?.handleKeyEvent(event) == true
 
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
         super.onProgressChanged(view, newProgress)
@@ -39,27 +44,32 @@ class BrowserWebChromeClient(
         if (customView != null) {
             onHideCustomView()
         }
+        val host = FullscreenVideoHost(decorRoot.context, view)
         customView = view
         customViewCallback = callback
-        fullscreenContainer.removeAllViews()
-        fullscreenContainer.addView(
-            view,
+        fullscreenHost = host
+        decorRoot.addView(
+            host,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        fullscreenContainer.visibility = View.VISIBLE
         onFullscreenChanged(true)
     }
 
     override fun onHideCustomView() {
         val current = customView ?: return
-        fullscreenContainer.removeView(current)
-        fullscreenContainer.visibility = View.GONE
+        val host = fullscreenHost
         customView = null
-        customViewCallback?.onCustomViewHidden()
+        fullscreenHost = null
+        val cb = customViewCallback
         customViewCallback = null
+        if (host != null) {
+            host.removeView(current)
+            decorRoot.removeView(host)
+        }
+        cb?.onCustomViewHidden()
         onFullscreenChanged(false)
     }
 }

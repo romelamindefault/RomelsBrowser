@@ -12,18 +12,14 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,7 +32,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -44,15 +39,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.tv.material3.Icon
-import androidx.tv.material3.Text
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -61,13 +52,9 @@ import com.obsidian.tvbrowser.adblock.AdblockRepository
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.browser.BrowserWebChromeClient
 import com.obsidian.tvbrowser.browser.BrowserWebViewClient
-import com.obsidian.tvbrowser.browser.NativeStreamRequest
-import com.obsidian.tvbrowser.browser.StreamSniffer
 import com.obsidian.tvbrowser.browser.UrlUtils
 import com.obsidian.tvbrowser.browser.VirtualCursorLayout
-import com.obsidian.tvbrowser.browser.WebVideoHostBridge
 import com.obsidian.tvbrowser.browser.WebViewScripts
-import com.obsidian.tvbrowser.browser.YouTubeStreamResolver
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
 import com.obsidian.tvbrowser.model.BrowserViewMode
@@ -75,20 +62,14 @@ import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
-import com.obsidian.tvbrowser.ui.components.FullscreenVideoState
 import com.obsidian.tvbrowser.ui.components.HomeScreen
-import com.obsidian.tvbrowser.ui.components.Native4kPlayerOverlay
 import com.obsidian.tvbrowser.ui.components.QrImportDialog
 import com.obsidian.tvbrowser.ui.components.SettingsDialog
-import com.obsidian.tvbrowser.ui.components.WebFullscreenHud
-import com.obsidian.tvbrowser.ui.components.parseFullscreenVideoState
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
-import com.obsidian.tvbrowser.ui.theme.ObsidianIcons
 import com.obsidian.tvbrowser.ui.theme.ObsidianTheme
 import com.obsidian.tvbrowser.ui.theme.speedEnter
 import com.obsidian.tvbrowser.ui.theme.speedExit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -105,24 +86,6 @@ class BrowserController {
     var showQrModal by mutableStateOf(false)
     var editingFavorite by mutableStateOf<Favorite?>(null)
     var isVideoFullscreen by mutableStateOf(false)
-    var isTheaterFullscreen by mutableStateOf(false)
-    var showFullscreenHud by mutableStateOf(false)
-    var showQualityPicker by mutableStateOf(false)
-    var fullscreenMouseMode by mutableStateOf(false)
-    var fullscreenHudTick by mutableIntStateOf(0)
-    var fullscreenToast by mutableStateOf<String?>(null)
-    var fullscreenToastTick by mutableIntStateOf(0)
-    var videoState by mutableStateOf(FullscreenVideoState())
-    var activeNativeStream by mutableStateOf<NativeStreamRequest?>(null)
-    var isNativeHudOpen by mutableStateOf(false)
-    var nativePlayerBackHandler: (() -> Unit)? = null
-    var nativePlayerActionHandler: ((String) -> Unit)? = null
-
-    val isAnyVideoFullscreen: Boolean
-        get() = isVideoFullscreen || isTheaterFullscreen
-
-    val isNativePlayerActive: Boolean
-        get() = activeNativeStream != null
 
     var activeTextExitCallback: (() -> Unit)? = null
     var focusRecoveryTick by mutableIntStateOf(0)
@@ -130,23 +93,9 @@ class BrowserController {
     val hasAnyModalOpen: Boolean
         get() = showQrModal || showAddFavorite || editingFavorite != null || showSettings || showFavoritesModal
 
-    fun showFullscreenToast(message: String) {
-        fullscreenToast = message
-        fullscreenToastTick++
-    }
-
     fun exitVideoFullscreen() {
         webChromeClient?.onHideCustomView()
-        cursorLayout?.webView?.evaluateJavascript(WebViewScripts.EXIT_VIDEO_FULLSCREEN_SCRIPT, null)
-        activeNativeStream = null
-        isNativeHudOpen = false
         isVideoFullscreen = false
-        isTheaterFullscreen = false
-        showFullscreenHud = false
-        showQualityPicker = false
-        fullscreenMouseMode = false
-        videoState = FullscreenVideoState()
-        cursorLayout?.isExplicitMouseMode = false
     }
 
     fun closeTopModal(): Boolean {
@@ -204,8 +153,6 @@ fun BrowserApp(
     var isUpdatingLists by remember { mutableStateOf(false) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
     var docStartScriptHandler by remember { mutableStateOf<ScriptHandler?>(null) }
-    val streamSniffer = remember { StreamSniffer() }
-    var isLaunchingNative4k by remember { mutableStateOf(false) }
 
     fun triggerListUpdate() {
         if (isUpdatingLists) return
@@ -256,7 +203,6 @@ fun BrowserApp(
         controller.editingFavorite = null
         controller.showSettings = false
         controller.exitVideoFullscreen()
-        streamSniffer.clear()
         controller.cursorLayout?.webView?.loadUrl(target)
     }
 
@@ -267,80 +213,11 @@ fun BrowserApp(
         }
     }
 
-    fun refreshVideoStateNow() {
-        val wv = controller.cursorLayout?.webView ?: return
-        wv.evaluateJavascript(WebViewScripts.QUERY_VIDEO_STATE_SCRIPT) { raw ->
-            val parsed = parseFullscreenVideoState(raw)
-            if (parsed.hasVideo) {
-                controller.videoState = if (parsed.title.isBlank() && currentTitle.isNotBlank()) {
-                    parsed.copy(title = currentTitle)
-                } else {
-                    parsed
-                }
-            }
-        }
-    }
-
-    fun launchNative4kPlayer() {
-        if (isLaunchingNative4k) return
-        val wv = controller.cursorLayout?.webView ?: return
-        isLaunchingNative4k = true
-        controller.showFullscreenToast("Preparing Native 4K player...")
-
-        wv.evaluateJavascript(WebViewScripts.QUERY_VIDEO_STATE_SCRIPT) { raw ->
-            val parsed = parseFullscreenVideoState(raw)
-            val fallbackSrc = parsed.currentSrc.ifBlank { controller.videoState.currentSrc }
-            val startSec = if (parsed.hasVideo) parsed.currentTimeSec else controller.videoState.currentTimeSec
-            val startMs = (startSec * 1000.0).toLong().coerceAtLeast(0L)
-            val title = parsed.title.ifBlank { controller.videoState.title }.ifBlank { currentTitle }
-            val pageUrl = currentUrl
-            val ua = latestViewMode.userAgent
-
-            scope.launch {
-                val resolved = withContext(Dispatchers.IO) {
-                    val ytId = YouTubeStreamResolver.extractVideoId(pageUrl)
-                    val ytStream = if (ytId != null) {
-                        YouTubeStreamResolver.resolve(
-                            videoId = ytId,
-                            startPositionMs = startMs,
-                            fallbackTitle = title
-                        )
-                    } else {
-                        null
-                    }
-                    ytStream ?: streamSniffer.resolveBestStream(
-                        fallbackVideoSrc = fallbackSrc,
-                        pageUrl = pageUrl,
-                        defaultUserAgent = ua,
-                        title = title,
-                        startPositionMs = startMs,
-                        cookieLookup = { targetUrl ->
-                            runCatching { CookieManager.getInstance().getCookie(targetUrl) }.getOrNull()
-                        }
-                    )
-                }
-
-                isLaunchingNative4k = false
-                if (resolved != null) {
-                    wv.evaluateJavascript(
-                        WebViewScripts.buildWebFullscreenControlScript("pause"),
-                        null
-                    )
-                    controller.showQualityPicker = false
-                    controller.showFullscreenHud = false
-                    controller.activeNativeStream = resolved
-                } else {
-                    controller.showFullscreenToast("Stream is WebView-only (MSE / DRM)")
-                }
-            }
-        }
-    }
-
-    // Keep screen on and hide system bars during fullscreen HTML5 video or Native 4K playback
-    LaunchedEffect(controller.isAnyVideoFullscreen, controller.isNativePlayerActive) {
+    // Keep screen on and hide system bars during fullscreen HTML5 video playback
+    LaunchedEffect(controller.isVideoFullscreen) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        if (controller.isAnyVideoFullscreen || controller.isNativePlayerActive) {
+        if (controller.isVideoFullscreen) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -351,34 +228,19 @@ fun BrowserApp(
         }
     }
 
-    // Poll live video telemetry (time, duration, buffered, quality, captions, speed) while HUD is open
-    LaunchedEffect(controller.isAnyVideoFullscreen, controller.showFullscreenHud, controller.isNativePlayerActive) {
-        if (controller.isAnyVideoFullscreen && controller.showFullscreenHud && !controller.isNativePlayerActive) {
-            while (true) {
-                refreshVideoStateNow()
-                delay(1000L)
-            }
-        }
-    }
-
     val allowWebViewFocus = !controller.isHomeScreen &&
         !controller.showOverlay &&
         !controller.hasAnyModalOpen &&
-        !controller.isAnyVideoFullscreen &&
-        !controller.isNativePlayerActive
+        !controller.isVideoFullscreen
 
-    val showVirtualCursor = allowWebViewFocus ||
-        (controller.isAnyVideoFullscreen && !controller.showFullscreenHud && !controller.isNativePlayerActive)
+    val showVirtualCursor = allowWebViewFocus
 
     LaunchedEffect(
         showVirtualCursor,
         allowWebViewFocus,
         controller.isHomeScreen,
-        controller.isTheaterFullscreen,
         controller.isVideoFullscreen
     ) {
-        controller.cursorLayout?.isTheaterFullscreen = controller.isTheaterFullscreen
-        controller.cursorLayout?.isNativeVideoFullscreen = controller.isVideoFullscreen
         controller.cursorLayout?.setCursorEnabled(showVirtualCursor)
         controller.cursorLayout?.let { cl ->
             syncCursorLayoutFocus(cl, controller.isHomeScreen, allowWebViewFocus)
@@ -495,38 +357,15 @@ fun BrowserApp(
                         onTopEdgeSummon = {
                             if (!controller.isHomeScreen &&
                                 !controller.hasAnyModalOpen &&
-                                !controller.isAnyVideoFullscreen
+                                !controller.isVideoFullscreen
                             ) {
                                 controller.showOverlay = true
                             }
                         }
                     }
 
-                    val videoHostBridge = WebVideoHostBridge(
-                        onTheaterFullscreenChangedCallback = { expanded ->
-                            controller.isTheaterFullscreen = expanded
-                            if (!expanded) {
-                                controller.showFullscreenHud = false
-                                controller.showQualityPicker = false
-                                controller.fullscreenMouseMode = false
-                            }
-                        },
-                        onExitVideoFullscreenCallback = {
-                            controller.exitVideoFullscreen()
-                        },
-                        onVideoPlaybackStateChangedCallback = { paused ->
-                            controller.cursorLayout?.isFullscreenVideoPaused = paused
-                            controller.videoState = controller.videoState.copy(isPaused = paused)
-                            if (controller.isAnyVideoFullscreen && paused && !controller.fullscreenMouseMode) {
-                                controller.showFullscreenHud = true
-                                controller.fullscreenHudTick++
-                            }
-                        }
-                    )
-
                     val webClient = BrowserWebViewClient(
                         adblockEngine = adblockEngine,
-                        streamSniffer = streamSniffer,
                         getViewMode = { latestViewMode },
                         isAdblockEnabled = { latestAdblockEnabled },
                         isScriptletsEnabled = { latestScriptletsEnabled },
@@ -536,10 +375,6 @@ fun BrowserApp(
                             canGoBack = back
                             canGoForward = fwd
                             isLoading = true
-                            controller.isTheaterFullscreen = false
-                            controller.showFullscreenHud = false
-                            controller.showQualityPicker = false
-                            controller.fullscreenMouseMode = false
                         },
                         onPageFinishedCallback = { url, title, back, fwd ->
                             currentUrl = url
@@ -555,8 +390,12 @@ fun BrowserApp(
                         }
                     )
 
+                    val decorRoot = ((ctx as? Activity)?.window?.decorView as? FrameLayout)
+                        ?: ((context as? Activity)?.window?.decorView as? FrameLayout)
+                        ?: cursorLayout
+
                     val chromeClient = BrowserWebChromeClient(
-                        fullscreenContainer = cursorLayout.fullscreenHost,
+                        decorRoot = decorRoot,
                         onProgressChangedCallback = { p ->
                             loadProgress = p
                             if (p >= 100) isLoading = false
@@ -564,11 +403,6 @@ fun BrowserApp(
                         onTitleReceivedCallback = { t -> currentTitle = t },
                         onFullscreenChanged = { full ->
                             controller.isVideoFullscreen = full
-                            if (!full) {
-                                controller.showFullscreenHud = false
-                                controller.showQualityPicker = false
-                                controller.fullscreenMouseMode = false
-                            }
                         }
                     )
 
@@ -576,7 +410,6 @@ fun BrowserApp(
                         webView = cursorLayout.webView,
                         webClient = webClient,
                         chromeClient = chromeClient,
-                        videoHostBridge = videoHostBridge,
                         viewMode = settings.viewMode
                     )
                     docStartScriptHandler = installDocumentStartScript(
@@ -593,8 +426,6 @@ fun BrowserApp(
                 },
                 update = {
                     controller.cursorLayout?.let { cl ->
-                        cl.isTheaterFullscreen = controller.isTheaterFullscreen
-                        cl.isNativeVideoFullscreen = controller.isVideoFullscreen
                         syncCursorLayoutFocus(cl, controller.isHomeScreen, allowWebViewFocus)
                     }
                 }
@@ -602,7 +433,7 @@ fun BrowserApp(
 
             // Thin 2dp top loading progress hairline while browsing
             if (!controller.isHomeScreen &&
-                !controller.isAnyVideoFullscreen &&
+                !controller.isVideoFullscreen &&
                 isLoading &&
                 loadProgress in 1..99
             ) {
@@ -651,7 +482,7 @@ fun BrowserApp(
                 visible = !controller.isHomeScreen &&
                     controller.showOverlay &&
                     !controller.hasAnyModalOpen &&
-                    !controller.isAnyVideoFullscreen,
+                    !controller.isVideoFullscreen,
                 enter = speedEnter(settings.speedMode),
                 exit = speedExit(settings.speedMode)
             ) {
@@ -822,103 +653,6 @@ fun BrowserApp(
                     onDismiss = { controller.showQrModal = false }
                 )
             }
-
-            // AnantPlay-style Fullscreen TV Overlay + center toast pill
-            if (controller.isAnyVideoFullscreen && !controller.isNativePlayerActive) {
-                val native4kReady = streamSniffer.hasCandidateStream(currentUrl) ||
-                    controller.videoState.currentSrc.startsWith("http", ignoreCase = true)
-                WebFullscreenHud(
-                    isMenuOpen = controller.showFullscreenHud,
-                    showQualityPicker = controller.showQualityPicker,
-                    interactionTick = controller.fullscreenHudTick,
-                    videoState = controller.videoState,
-                    native4kAvailable = native4kReady,
-                    isLaunchingNative4k = isLaunchingNative4k,
-                    externalToast = controller.fullscreenToast,
-                    externalToastTick = controller.fullscreenToastTick,
-                    onBumpMenu = { controller.fullscreenHudTick++ },
-                    onDismissHud = {
-                        controller.showQualityPicker = false
-                        controller.showFullscreenHud = false
-                    },
-                    onOpenQualityPicker = { controller.showQualityPicker = true },
-                    onCloseQualityPicker = { controller.showQualityPicker = false },
-                    onAction = { action, arg ->
-                        controller.cursorLayout?.webView?.evaluateJavascript(
-                            WebViewScripts.buildWebFullscreenControlScript(action, arg),
-                            null
-                        )
-                        scope.launch {
-                            delay(180L)
-                            refreshVideoStateNow()
-                        }
-                    },
-                    onSeekTo = { targetSec ->
-                        controller.cursorLayout?.webView?.evaluateJavascript(
-                            WebViewScripts.buildWebFullscreenControlScript("seekTo", targetSec.toString()),
-                            null
-                        )
-                        scope.launch {
-                            delay(180L)
-                            refreshVideoStateNow()
-                        }
-                    },
-                    onSkipAd = {
-                        controller.cursorLayout?.webView?.evaluateJavascript(
-                            WebViewScripts.SKIP_AD_NOW_SCRIPT,
-                            null
-                        )
-                    },
-                    onLaunchNative4k = { launchNative4kPlayer() },
-                    onSwitchToMouse = {
-                        controller.showQualityPicker = false
-                        controller.showFullscreenHud = false
-                        controller.fullscreenMouseMode = true
-                        controller.cursorLayout?.activateMouseModeInFullscreen()
-                        controller.showFullscreenToast("Mouse mode · Press Menu for TV controls")
-                    },
-                    onExitFullscreen = { controller.exitVideoFullscreen() }
-                )
-            }
-
-            // Opt-in Native 4K Media3 SurfaceView Hardware Player
-            val activeNative = controller.activeNativeStream
-            if (activeNative != null) {
-                Native4kPlayerOverlay(
-                    request = activeNative,
-                    onHudVisibilityChanged = { visible ->
-                        controller.isNativeHudOpen = visible
-                    },
-                    onRegisterHandlers = { onBack, onMediaKey ->
-                        controller.nativePlayerBackHandler = onBack
-                        controller.nativePlayerActionHandler = onMediaKey
-                    },
-                    onExitToWebView = { lastPositionSec, errorMessage ->
-                        controller.activeNativeStream = null
-                        controller.isNativeHudOpen = false
-                        controller.nativePlayerBackHandler = null
-                        controller.nativePlayerActionHandler = null
-                        controller.cursorLayout?.webView?.let { wv ->
-                            if (lastPositionSec > 0.5) {
-                                wv.evaluateJavascript(
-                                    WebViewScripts.buildWebFullscreenControlScript("seekTo", lastPositionSec.toString()),
-                                    null
-                                )
-                            }
-                            if (errorMessage != null) {
-                                wv.evaluateJavascript(
-                                    WebViewScripts.buildWebFullscreenControlScript("play"),
-                                    null
-                                )
-                            }
-                        }
-                        if (errorMessage != null) {
-                            controller.showFullscreenToast(errorMessage)
-                        }
-                        refreshVideoStateNow()
-                    }
-                )
-            }
         }
     }
 }
@@ -964,13 +698,11 @@ private fun configureWebView(
     webView: WebView,
     webClient: BrowserWebViewClient,
     chromeClient: BrowserWebChromeClient,
-    videoHostBridge: WebVideoHostBridge,
     viewMode: BrowserViewMode
 ) {
     webView.setBackgroundColor(Color.parseColor("#090A0D"))
     webView.webViewClient = webClient
     webView.webChromeClient = chromeClient
-    webView.addJavascriptInterface(videoHostBridge, "__romelsVideoHost")
 
     webView.settings.apply {
         javaScriptEnabled = true

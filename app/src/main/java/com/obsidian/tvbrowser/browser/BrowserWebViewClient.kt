@@ -1,8 +1,6 @@
 package com.obsidian.tvbrowser.browser
 
 import android.graphics.Bitmap
-import android.os.Handler
-import android.os.Looper
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -15,7 +13,6 @@ import com.obsidian.tvbrowser.model.BrowserViewMode
 
 class BrowserWebViewClient(
     private val adblockEngine: AdblockEngine,
-    private val streamSniffer: StreamSniffer,
     private val getViewMode: () -> BrowserViewMode,
     private val isAdblockEnabled: () -> Boolean,
     private val isScriptletsEnabled: () -> Boolean,
@@ -33,11 +30,6 @@ class BrowserWebViewClient(
 
     @Volatile
     var currentPageTitle: String? = null
-
-    @Volatile
-    private var lastSnifferNavKey: String? = null
-
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
         val url = request?.url?.toString() ?: return false
@@ -67,7 +59,6 @@ class BrowserWebViewClient(
                 decision.surrogate ?: SurrogateType.EMPTY_TEXT
             )
         }
-        streamSniffer.onRequestObserved(url, request.method, request.requestHeaders)
 
         return super.shouldInterceptRequest(view, request)
     }
@@ -79,8 +70,6 @@ class BrowserWebViewClient(
         currentPageUrl = safeUrl
         currentPageTitle = null
         adblockEngine.resetPageBlockedCount()
-        lastSnifferNavKey = computeNavKey(safeUrl)
-        streamSniffer.clear()
         onPageStartedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -96,16 +85,10 @@ class BrowserWebViewClient(
     override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
         val safeUrl = url ?: return
-        val newNavKey = computeNavKey(safeUrl)
-        if (newNavKey != lastSnifferNavKey) {
-            lastSnifferNavKey = newNavKey
-            streamSniffer.clear()
-        }
         currentPageHost = UrlUtils.extractHost(safeUrl)
         currentPageUrl = safeUrl
         injectViewMode(view)
         injectScriptlets(view, currentPageHost)
-        view?.evaluateJavascript(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT, null)
         onUrlUpdatedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -141,7 +124,6 @@ class BrowserWebViewClient(
                 WebViewScripts.buildSetAdblockEnabledScript(isAdblockEnabled()),
                 null
             )
-            view.evaluateJavascript(WebViewScripts.HTML5_VIDEO_INTERACTION_SCRIPT, null)
             view.evaluateJavascript(WebViewScripts.AD_SKIP_HELPER_SCRIPT, null)
         }
 
@@ -162,12 +144,5 @@ class BrowserWebViewClient(
         val rules = adblockEngine.getScriptletsForHost(host)
         val bundle = ScriptletEngine.buildScriptletBundle(host, rules)
         view.evaluateJavascript(bundle, null)
-    }
-
-    private fun computeNavKey(rawUrl: String): String {
-        val noHash = rawUrl.substringBefore('#')
-        val base = noHash.substringBefore('?')
-        val ytV = StreamSniffer.extractQueryParam(noHash, "v")
-        return if (ytV != null) "$base?v=$ytV" else base
     }
 }

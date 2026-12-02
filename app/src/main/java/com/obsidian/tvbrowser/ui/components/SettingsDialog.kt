@@ -743,14 +743,11 @@ private fun AdblockerTab(
 private fun RemoteControlsTab() {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
-        ControlHintRow("OK / Center", "Click at cursor; single tap video to Play/Pause")
-        ControlHintRow("Double-Tap OK on Video", "Toggle fullscreen video ON / OFF")
-        ControlHintRow("Fullscreen Up / Down / Menu", "Open AnantPlay TV player bar (timeline, quality, CC, speed, aspect)")
-        ControlHintRow("Fullscreen 'Native 4K'", "Play 4K video in hardware Media3 ExoPlayer (smooth, true color)")
-        ControlHintRow("Fullscreen Left / Right", "Seek -10s / +10s while playing (use Mouse button for free cursor)")
+        ControlHintRow("OK / Center", "Click at cursor (opens keyboard in text fields)")
+        ControlHintRow("Fullscreen Video", "Uses site/YouTube native fullscreen player; D-pad moves cursor & auto-hides")
         ControlHintRow("Menu or Long-Press Back", "Toggle Floating Overlay Bar while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Floating Overlay Bar when scrolled to top")
-        ControlHintRow("Back", "Exit video -> Close modal/overlay -> Web Back -> Home -> Exit")
+        ControlHintRow("Back", "Exit fullscreen video -> Close modal/overlay -> Web Back -> Home -> Exit")
         ControlHintRow("Hold OK on Favorite", "Rename, reorder, or delete pinned favorite")
     }
 }
