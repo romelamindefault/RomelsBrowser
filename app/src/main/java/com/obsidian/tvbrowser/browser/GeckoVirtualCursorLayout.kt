@@ -28,7 +28,8 @@ import kotlin.math.min
 class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
 
     val geckoView: GeckoView = GeckoView(context).apply {
-        setViewBackend(GeckoView.BACKEND_SURFACE_VIEW)
+        // GeckoView defaults to BACKEND_SURFACE_VIEW in init(); calling setViewBackend()
+        // recreates SurfaceView without re-attaching SurfaceHolder.Callback in GeckoView 151.
         coverUntilFirstPaint(Color.parseColor("#090A0D"))
         isFocusable = true
         isFocusableInTouchMode = true

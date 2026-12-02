@@ -1,5 +1,6 @@
 package com.obsidian.tvbrowser.gecko
 
+import android.util.Base64
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.browser.UrlUtils
 import com.obsidian.tvbrowser.model.BrowserViewMode
@@ -12,6 +13,7 @@ import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebRequestError
 import java.util.UUID
 
 data class BrowserTabState(
@@ -66,8 +68,8 @@ class BrowserTabManager(
         val current = entries.firstOrNull { it.id == _activeTabId.value }
         if (current != null) {
             applySettingsToSession(current.session, viewMode, adblockEnabled)
-            current.session.loadUri(url)
             activateEntry(current)
+            current.session.loadUri(url)
             return current.session
         }
         return openNewTab(url, viewMode, adblockEnabled)
@@ -233,6 +235,14 @@ class BrowserTabManager(
             override fun onCloseRequest(s: GeckoSession) {
                 closeTab(id)
             }
+
+            override fun onCrash(s: GeckoSession) {
+                recoverSessionAfterTermination(id, s)
+            }
+
+            override fun onKill(s: GeckoSession) {
+                recoverSessionAfterTermination(id, s)
+            }
         }
 
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
@@ -288,6 +298,17 @@ class BrowserTabManager(
                 val newEntry = createEntry(getViewMode(), getAdblockEnabled())
                 activateEntry(newEntry)
                 return GeckoResult.fromValue(newEntry.session)
+            }
+
+            override fun onLoadError(
+                s: GeckoSession,
+                uri: String?,
+                error: WebRequestError
+            ): GeckoResult<String>? {
+                updateTabState(id) { it.copy(isLoading = false, progress = 100) }
+                val html = buildErrorHtml(uri, error)
+                val b64 = Base64.encodeToString(html.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                return GeckoResult.fromValue("data:text/html;charset=utf-8;base64,$b64")
             }
         }
 
@@ -372,6 +393,68 @@ class BrowserTabManager(
             setUserAgentOverride(if (viewMode == BrowserViewMode.TV) viewMode.userAgent else null)
         }
     }
+
+    private fun recoverSessionAfterTermination(id: String, session: GeckoSession) {
+        if (!session.isOpen) {
+            session.open(runtime)
+        }
+        val lastUrl = entries.firstOrNull { it.id == id }?.state?.url.orEmpty()
+        if (lastUrl.isNotBlank() && !lastUrl.startsWith("data:")) {
+            session.loadUri(lastUrl)
+        } else {
+            updateTabState(id) { it.copy(isLoading = false, progress = 100) }
+        }
+    }
+
+    private fun buildErrorHtml(uri: String?, error: WebRequestError): String {
+        val safeUri = escapeHtml(uri?.takeIf { it.isNotBlank() } ?: "Unknown URL")
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1">
+              <style>
+                body {
+                  margin: 0;
+                  min-height: 100vh;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  background: #090A0D;
+                  color: #F1F5F9;
+                  font-family: sans-serif;
+                }
+                .card {
+                  max-width: 560px;
+                  padding: 28px 32px;
+                  border-radius: 14px;
+                  background: #12151C;
+                  border: 1px solid #262C3A;
+                }
+                h1 { margin: 0 0 10px; font-size: 20px; color: #38BDF8; }
+                p { margin: 8px 0; font-size: 14px; line-height: 1.5; color: #CBD5E1; word-break: break-all; }
+                .code { margin-top: 14px; font-size: 12px; color: #94A3B8; }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <h1>Unable to load page</h1>
+                <p>$safeUri</p>
+                <div class="code">Error code: ${error.code} &middot; Category: ${error.category}</div>
+              </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    private fun escapeHtml(input: String): String =
+        input
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
 
     private fun updateTabState(id: String, transform: (BrowserTabState) -> BrowserTabState) {
         val idx = entries.indexOfFirst { it.id == id }

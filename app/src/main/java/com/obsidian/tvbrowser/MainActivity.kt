@@ -67,7 +67,6 @@ class MainActivity : ComponentActivity() {
         }
 
         val rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#090A0D"))
             addView(
                 cursorLayout,
                 FrameLayout.LayoutParams(
