@@ -40,9 +40,19 @@ public class App extends Application {
                 .putBoolean("urlbar", true)
                 .putBoolean("adblock", true)
                 .putBoolean("native", true)
-                .putBoolean("cleanvideo", true)
+                .putBoolean("cleanvideo", false)
+                .putString("browserMode", BrowserMode.DESKTOP)
+                .putInt("prefsVersion", 2)
                 .putBoolean("defaultsInit", true)
                 .apply();
+        } else if (prefs.getInt("prefsVersion", 1) < 2) {
+            SharedPreferences.Editor ed = prefs.edit()
+                .putBoolean("cleanvideo", false)
+                .putInt("prefsVersion", 2);
+            if (!prefs.contains("browserMode")) {
+                ed.putString("browserMode", BrowserMode.DESKTOP);
+            }
+            ed.apply();
         }
 
         io.execute(AdBlock::load);

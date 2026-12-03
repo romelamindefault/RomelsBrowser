@@ -61,9 +61,8 @@ final class AdBlock {
 
     /**
      * Document-start script injected on every page when AdBlock is ON:
-     * 1. Spoofs 4K screen metrics on YouTube top frame so 4K quality choices appear.
-     * 2. Prunes YouTube adPlacements/playerAds/adSlots from JSON.parse, Response.json, and ytInitialPlayerResponse.
-     * 3. Auto-mutes, fast-forwards, and clicks skip buttons on active video ads (YouTube + generic VAST/IMA players).
+     * 1. Prunes YouTube adPlacements/playerAds/adSlots from JSON.parse, Response.json, and ytInitialPlayerResponse.
+     * 2. Auto-mutes, fast-forwards, and clicks skip buttons on active video ads (YouTube + generic VAST/IMA players).
      */
     static final String AD_SKIP_SCRIPT =
         "(function(){" +
@@ -72,14 +71,6 @@ final class AdBlock {
             "window.__apAdSkip=1;" +
             "var h=(window.location&&window.location.hostname)?window.location.hostname.toLowerCase():'';" +
             "var isYt=(h==='youtube.com'||h.slice(-12)==='.youtube.com'||h==='youtu.be'||h==='youtube-nocookie.com'||h.slice(-19)==='.youtube-nocookie.com');" +
-            "if(isYt&&window===window.top){" +
-            "try{" +
-            "if(window.screen&&(window.screen.width<3840||window.screen.height<2160)){" +
-            "var ds=function(p,v){try{Object.defineProperty(window.screen,p,{configurable:true,enumerable:true,get:function(){return v;}});}catch(e){}};" +
-            "ds('width',3840);ds('height',2160);ds('availWidth',3840);ds('availHeight',2160);" +
-            "}" +
-            "}catch(e){}" +
-            "}" +
             "if(isYt){" +
             "function pruneYt(n,d){" +
             "if(!n||typeof n!=='object'||d>5){return;}" +

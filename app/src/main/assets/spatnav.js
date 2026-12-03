@@ -17,8 +17,7 @@
 
   const style = () => {
     const s = document.createElement('style');
-    s.textContent = '.__fp{outline:4px solid #FF3B5C!important;outline-offset:2px!important;' +
-      'box-shadow:0 0 0 8px rgba(255,59,92,.35)!important;border-radius:6px;transition:outline-offset .1s}';
+    s.textContent = '.__fp{outline:2px solid rgba(255,255,255,.92)!important;outline-offset:2px!important;border-radius:6px}';
     (document.head || document.documentElement).appendChild(s);
   };
   document.readyState === 'loading' ? addEventListener('DOMContentLoaded', style) : style();
@@ -372,7 +371,10 @@
   // and nobody has pressed a key for a few seconds, hide whatever overlaps it (subtitles stay); any input brings it all back.
   const clean = (() => {
     let hidden = [], last = Date.now(), timer = 0;
-    const on = () => { try { return !!(window.AnantPlay && AnantPlay.cleanVideo && AnantPlay.cleanVideo()); } catch (e) { return false; } };
+    const on = () => {
+      if (/(^|\.)(youtube(-nocookie)?\.com|youtu\.be)$/i.test(location.hostname)) return false;
+      try { return !!(window.AnantPlay && AnantPlay.cleanVideo && AnantPlay.cleanVideo()); } catch (e) { return false; }
+    };
     const SUBTITLE = /subtitle|caption|\bcue|jassub|octopus|ass-?canvas|lyric/i;
     // A stalled video still counts as playing: stalls are what the overlays cause, so un-hiding on a stall would keep it stuck
     const playing = () => { const v = bigVideo(); return v && !v.paused && !v.ended ? v : null; };
@@ -409,6 +411,7 @@
   })();
 
   addEventListener('keydown', e => {
+    if (pointerMode()) return;
     if (KEYS[e.key]) touched = true;
     const big = bigVideo();
     if (big && cur && (KEYS[e.key] || e.key === 'Enter')) wake(big);

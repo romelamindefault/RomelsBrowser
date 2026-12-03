@@ -34,6 +34,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -439,15 +440,30 @@ public class PlayerActivity extends Activity {
         chipRow.setClipChildren(false);
         chipRow.setClipToPadding(false);
         bar.setClipChildren(false);
-        chipQuality = chip(R.drawable.ic_p_quality, this::pickQuality);
-        chipAudio = chip(R.drawable.ic_p_language, () -> pickTrack(player.getCurrentTracks(), C.TRACK_TYPE_AUDIO, App.t(R.string.player_audio), false));
-        chipDub = chip(R.drawable.ic_p_language, this::pickSubDub);
-        chipServers = chip(R.drawable.ic_p_servers, this::pickServer);
-        chipSubs = chip(R.drawable.ic_p_subs, () -> pickTrack(player.getCurrentTracks(), C.TRACK_TYPE_TEXT, App.t(R.string.player_subtitles), true));
-        chipMore = chip(R.drawable.ic_p_tune, this::more);
-        chipRotate = chip(R.drawable.ic_p_fullscreen, () -> setRequestedOrientation(landscape()
+        chipQuality = chip(R.drawable.ic_p_quality, App.t(R.string.player_quality), this::pickQuality);
+        chipAudio = chip(R.drawable.ic_p_language, App.t(R.string.player_audio), () -> pickTrack(player.getCurrentTracks(), C.TRACK_TYPE_AUDIO, App.t(R.string.player_audio), false));
+        chipDub = chip(R.drawable.ic_p_language, "Sub/Dub", this::pickSubDub);
+        chipServers = chip(R.drawable.ic_p_servers, App.t(R.string.player_servers), this::pickServer);
+        chipSubs = chip(R.drawable.ic_p_subs, App.t(R.string.player_subtitles), () -> pickTrack(player.getCurrentTracks(), C.TRACK_TYPE_TEXT, App.t(R.string.player_subtitles), true));
+        chipMore = chip(R.drawable.ic_settings, "Settings", this::more);
+        chipRotate = chip(R.drawable.ic_p_fullscreen, App.t(R.string.player_full_screen), () -> setRequestedOrientation(landscape()
             ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE));
-        bar.addView(chipRow, new LinearLayout.LayoutParams(-1, -2));
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setFillViewport(true);
+        chipScroll.setClipChildren(false);
+        chipScroll.setClipToPadding(false);
+        chipScroll.addView(chipRow, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL));
+        bar.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
+        if (App.tv) {
+            TextView tvHint = new TextView(this);
+            tvHint.setText("\u25BC Quality & Settings  \u00B7  \u25C0 \u25B6 Seek  \u00B7  OK Play/Pause");
+            tvHint.setTextColor(0xAAFFFFFF);
+            tvHint.setTextSize(12);
+            tvHint.setGravity(Gravity.CENTER);
+            tvHint.setPadding(0, dp(2), 0, 0);
+            bar.addView(tvHint, new LinearLayout.LayoutParams(-1, -2));
+        }
         overlay.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         controls = overlay;
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
@@ -643,22 +659,32 @@ public class PlayerActivity extends Activity {
         }
     }
 
-    LinearLayout chip(int icon, Runnable action) {
+    LinearLayout chip(int icon, String defaultLabel, Runnable action) {
         LinearLayout t = new LinearLayout(this);
-        t.setGravity(Gravity.CENTER);
+        t.setOrientation(LinearLayout.HORIZONTAL);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(dp(12), dp(8), dp(12), dp(8));
         ImageView img = new ImageView(this);
         img.setImageResource(icon);
         img.setColorFilter(Color.WHITE);
-        t.addView(img, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        t.addView(img, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView lbl = new TextView(this);
+        lbl.setText(defaultLabel);
+        lbl.setTextColor(Color.WHITE);
+        lbl.setTextSize(13);
+        lbl.setSingleLine(true);
+        lbl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.leftMargin = dp(6);
+        t.addView(lbl, lp);
         StateListDrawable bg = new StateListDrawable();
-        GradientDrawable focused = new GradientDrawable(), pressed = new GradientDrawable();
-        focused.setShape(GradientDrawable.OVAL);
-        pressed.setShape(GradientDrawable.OVAL);
-        focused.setColor(0x40FFFFFF);
+        GradientDrawable idle = Home.rounded(0x66000000, dp(18));
+        GradientDrawable focused = Home.rounded(0x40FFFFFF, dp(18));
+        GradientDrawable pressed = Home.rounded(0x33FFFFFF, dp(18));
         focused.setStroke(dp(2), Color.WHITE);
-        pressed.setColor(0x33FFFFFF);
         bg.addState(new int[]{android.R.attr.state_focused}, focused);
         bg.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        bg.addState(new int[0], idle);
         t.setBackground(bg);
         t.setClickable(true);
         t.setFocusable(false);
@@ -685,8 +711,11 @@ public class PlayerActivity extends Activity {
         return new android.graphics.drawable.BitmapDrawable(getResources(), b);
     }
 
-    void show(LinearLayout t, boolean visible, String label) {
+    void show(LinearLayout t, boolean visible, String pillText, String label) {
         t.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (t.getChildCount() > 1 && t.getChildAt(1) instanceof TextView) {
+            ((TextView) t.getChildAt(1)).setText(pillText);
+        }
         t.setContentDescription(label);
         t.setTooltipText(label);
         if (t == tipFor && tip.getVisibility() == View.VISIBLE) showTip(t);
@@ -701,26 +730,14 @@ public class PlayerActivity extends Activity {
     }
 
     static String heightLabel(int h) {
-        return h <= 0 ? "" : h >= 2160 ? "4K" : h + "p";
+        return h <= 0 ? "" : h >= 4320 ? "8K" : h >= 2160 ? "4K" : h + "p";
     }
 
-    static final int[] QUALITY_CAPS = {0, 2160, 1440, 1080, 720, 480};
+    static final int[] QUALITY_CAPS = {0, 4320, 2160, 1440, 1080, 720, 480};
     static final String ORIGINAL = "orig";
 
     static int autoMaxHeight(Context c) {
-        int screen = 0;
-        try {
-            for (Display.Mode m : c.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getSupportedModes()) {
-                screen = Math.max(screen, Math.min(m.getPhysicalWidth(), m.getPhysicalHeight()));
-            }
-        } catch (RuntimeException ignored) {
-        }
-        android.app.ActivityManager am = c.getSystemService(android.app.ActivityManager.class);
-        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
-        am.getMemoryInfo(mi);
-        long mb = mi.totalMem >> 20;
-        int memory = am.isLowRamDevice() || mb < 1536 || am.getMemoryClass() < 128 ? 720 : mb < 3072 || am.getMemoryClass() < 256 ? 1080 : Integer.MAX_VALUE;
-        return Math.min(screen > 0 ? screen : 1080, memory);
+        return Integer.MAX_VALUE;
     }
 
     static int maxHeight(Context c) {
@@ -773,13 +790,35 @@ public class PlayerActivity extends Activity {
         fpsFrames = 0;
     };
 
+    String qualitySummary() {
+        if (player == null) return App.t(R.string.player_auto);
+        WebActivity page = WebActivity.active;
+        String pq = "";
+        if (page != null) for (String[] v : page.qualities.values()) if (!v[1].isEmpty()) pq = v[0];
+        if (!pq.isEmpty()) return pq;
+        Format vf = player.getVideoFormat();
+        float rate = vf != null && vf.frameRate > 0 ? vf.frameRate : measuredFps;
+        String h = vf == null ? "" : qualityLabel(vf.height, rate);
+        boolean manual = false;
+        for (TrackSelectionOverride o : player.getTrackSelectionParameters().overrides.values()) {
+            if (o.getType() == C.TRACK_TYPE_VIDEO) manual = true;
+        }
+        if (manual && !h.isEmpty()) return h;
+        return h.isEmpty() ? App.t(R.string.player_auto) : "Auto (" + h + ")";
+    }
+
     void refreshChips() {
         if (player == null) return;
         Tracks t = player.getCurrentTracks();
         WebActivity page = WebActivity.active;
         String cur = "";
         if (page != null) for (String[] v : page.servers.values()) if (!v[1].isEmpty()) cur = v[0];
-        show(chipServers, page != null && !page.servers.isEmpty(), cur.isEmpty() ? App.t(R.string.player_servers) : App.t(R.string.player_servers_now, cur));
+        show(
+            chipServers,
+            page != null && !page.servers.isEmpty(),
+            cur.isEmpty() ? App.t(R.string.player_servers) : cur,
+            cur.isEmpty() ? App.t(R.string.player_servers) : App.t(R.string.player_servers_now, cur)
+        );
         int video = 0, audio = 0, text = 0;
         String audioNow = "", textNow = null;
         for (Tracks.Group g : t.getGroups()) {
@@ -804,25 +843,28 @@ public class PlayerActivity extends Activity {
         String h = vf == null ? "" : qualityLabel(vf.height, rate);
         String pq = "";
         if (page != null) for (String[] v : page.qualities.values()) if (!v[1].isEmpty()) pq = v[0];
+        String qSum = qualitySummary();
+        String qPill = App.t(R.string.player_quality) + " \u00B7 " + qSum;
         if (video <= 1 && page != null && !page.qualities.isEmpty()) {
-            show(chipQuality, true, App.t(R.string.player_quality_now, pq.isEmpty() ? (h.isEmpty() ? App.t(R.string.player_auto) : h) : pq));
+            show(chipQuality, true, qPill, App.t(R.string.player_quality_now, pq.isEmpty() ? (h.isEmpty() ? App.t(R.string.player_auto) : h) : pq));
         } else {
-            show(chipQuality, video > 1, App.t(R.string.player_quality_now, manual ? h : h.isEmpty() ? App.t(R.string.player_auto) : App.t(R.string.player_auto_quality, h)));
+            show(chipQuality, true, qPill, App.t(R.string.player_quality_now, manual ? h : h.isEmpty() ? App.t(R.string.player_auto) : App.t(R.string.player_auto_quality, h)));
         }
-        show(chipAudio, audio > 1, App.t(R.string.player_audio_now, audioNow));
+        show(chipAudio, audio > 1, audioNow.isEmpty() ? App.t(R.string.player_audio) : audioNow, App.t(R.string.player_audio_now, audioNow));
         boolean subsOn = textNow != null;
         String off = App.t(R.string.player_off);
-        show(chipSubs, text > 0, App.t(R.string.player_subs_now, subsOn ? textNow : off));
+        show(chipSubs, text > 0, subsOn ? "CC \u00B7 " + textNow : "CC", App.t(R.string.player_subs_now, subsOn ? textNow : off));
         float sp = player.getPlaybackParameters().speed;
-        show(chipMore, true, App.t(R.string.player_more));
+        show(chipMore, true, "Settings", "Settings");
 
         String sd = subDubNow();
-        show(chipDub, subDub().size() >= 2, App.t(R.string.player_sub_dub, sd));
+        show(chipDub, subDub().size() >= 2, sd.isEmpty() ? "Sub/Dub" : sd, App.t(R.string.player_sub_dub, sd));
         if (!sd.equals(chipDub.getTag())) {
             chipDub.setTag(sd);
             ImageView img = (ImageView) chipDub.getChildAt(0);
             img.setImageDrawable(badge(sd.isEmpty() ? "SUB" : sd.substring(0, Math.min(3, sd.length())).toUpperCase(Locale.ROOT)));
-            img.getLayoutParams().width = dp(30);
+            img.getLayoutParams().width = dp(28);
+            img.getLayoutParams().height = dp(18);
             img.requestLayout();
         }
 
@@ -839,27 +881,30 @@ public class PlayerActivity extends Activity {
 
         boolean full = landscape();
         ((ImageView) chipRotate.getChildAt(0)).setImageResource(full ? R.drawable.ic_p_fullscreen_exit : R.drawable.ic_p_fullscreen);
-        show(chipRotate, !App.tv, App.t(!full ? R.string.player_full_screen : R.string.player_portrait));
+        show(chipRotate, !App.tv, App.t(!full ? R.string.player_full_screen : R.string.player_portrait), App.t(!full ? R.string.player_full_screen : R.string.player_portrait));
         fitChips();
     }
 
     void fitChips() {
         StringBuilder key = new StringBuilder(landscape() ? "L" : "P");
-        for (LinearLayout c : chips) key.append(c.getVisibility() == View.VISIBLE ? '1' : '0');
+        for (LinearLayout c : chips) {
+            String txt = c.getChildCount() > 1 && c.getChildAt(1) instanceof TextView ? String.valueOf(((TextView) c.getChildAt(1)).getText()) : "";
+            key.append(c.getVisibility() == View.VISIBLE ? '1' : '0').append(':').append(txt).append('|');
+        }
         if (key.toString().equals(chipLayoutKey)) return;
         chipLayoutKey = key.toString();
         View had = getCurrentFocus();
         chipRow.removeAllViews();
-        int n = 0;
-        for (LinearLayout c : chips) if (c.getVisibility() == View.VISIBLE) n++;
-        int max = getResources().getDisplayMetrics().widthPixels - 2 * dp(24);
-        int size = n == 0 ? dp(48) : Math.min(dp(48), max / n);
         for (int i = 0; i < chips.size(); i++) {
             LinearLayout c = chips.get(i);
             if (c.getParent() instanceof ViewGroup) ((ViewGroup) c.getParent()).removeView(c);
-            if (c.getVisibility() == View.VISIBLE) chipRow.addView(c, new LinearLayout.LayoutParams(size, size));
+            if (c.getVisibility() == View.VISIBLE) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                lp.setMargins(dp(4), 0, dp(4), 0);
+                chipRow.addView(c, lp);
+            }
         }
-        if (had != null && chips.contains(had)) had.requestFocus();
+        if (had != null && chips.contains(had) && had.getVisibility() == View.VISIBLE) had.requestFocus();
     }
 
     void showTip(View v) {
@@ -1148,8 +1193,6 @@ public class PlayerActivity extends Activity {
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         if (chipRow == null) return;
-        int pad = dp(24);
-        chipRow.getLayoutParams().width = getResources().getDisplayMetrics().widthPixels - 2 * pad;
         chipLayoutKey = "";
         refreshChips();
     }
@@ -1412,11 +1455,54 @@ public class PlayerActivity extends Activity {
 
     void pickQuality() {
         WebActivity page = WebActivity.active;
-        if (page != null && !page.qualities.isEmpty() && countVideo(player.getCurrentTracks()) <= 1) {
+        Tracks tracks = player.getCurrentTracks();
+        int videoCount = countVideo(tracks);
+        if (page != null && !page.qualities.isEmpty() && videoCount <= 1) {
             pickFromPage(byHeight(page.qualities), App.t(R.string.player_quality), App.t(R.string.player_no_quality));
+        } else if (videoCount > 1) {
+            pickVideo(tracks);
         } else {
-            pickVideo(player.getCurrentTracks());
+            pickSingleQuality(page);
         }
+    }
+
+    void pickSingleQuality(WebActivity page) {
+        Format vf = player.getVideoFormat();
+        float rate = vf != null && vf.frameRate > 0 ? vf.frameRate : measuredFps;
+        String h = vf == null ? "" : qualityLabel(vf.height, rate);
+        int setCap = App.prefs.getInt("maxQuality", 0);
+        String capLabel = setCap == 0 ? App.t(R.string.player_auto) + " (Unlimited)" : heightLabel(setCap);
+        List<String> labels = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        labels.add("Current stream \u00B7 " + (h.isEmpty() ? "Default" : h) + " (single source)  \u2713");
+        acts.add(() -> { });
+        labels.add("Max quality cap \u00B7 " + capLabel);
+        acts.add(this::pickMaxQualityCap);
+        if (page != null && !page.servers.isEmpty()) {
+            String curSrv = "";
+            for (String[] v : page.servers.values()) if (!v[1].isEmpty()) curSrv = v[0];
+            labels.add(curSrv.isEmpty() ? App.t(R.string.player_servers) : "Switch server \u00B7 " + curSrv);
+            acts.add(this::pickServer);
+        }
+        sheet(App.t(R.string.player_quality), labels.toArray(new String[0]), (d, i) -> acts.get(i).run());
+    }
+
+    void pickMaxQualityCap() {
+        int curCap = App.prefs.getInt("maxQuality", 0);
+        String[] labels = new String[QUALITY_CAPS.length];
+        for (int i = 0; i < QUALITY_CAPS.length; i++) {
+            int q = QUALITY_CAPS[i];
+            String baseLabel = q == 0 ? App.t(R.string.player_auto) + " (Unlimited)" : heightLabel(q);
+            labels[i] = baseLabel + (q == curCap ? "  \u2713" : "");
+        }
+        sheet(App.t(R.string.home_max_quality), labels, (d, i) -> {
+            int nextCap = QUALITY_CAPS[i];
+            App.prefs.edit().putInt("maxQuality", nextCap).apply();
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .setMaxVideoSize(Integer.MAX_VALUE, maxHeight(this)).build());
+            say(nextCap == 0 ? App.t(R.string.player_auto) : heightLabel(nextCap));
+            refreshChips();
+        });
     }
 
     static Map<String, String[]> byHeight(Map<String, String[]> list) {
@@ -1468,7 +1554,12 @@ public class PlayerActivity extends Activity {
         TreeMap<Integer, TrackSelectionOverride> byKey = new TreeMap<>(Collections.reverseOrder());
         TreeMap<Integer, Integer> bitrate = new TreeMap<>();
         TreeMap<Integer, String> names = new TreeMap<>();
+        TreeMap<Integer, Boolean> selectedByKey = new TreeMap<>();
         Format playing = player.getVideoFormat();
+        boolean manual = false;
+        for (TrackSelectionOverride o : player.getTrackSelectionParameters().overrides.values()) {
+            if (o.getType() == C.TRACK_TYPE_VIDEO) manual = true;
+        }
         for (Tracks.Group g : tracks.getGroups()) {
             if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
             for (int t = 0; t < g.length; t++) {
@@ -1477,6 +1568,7 @@ public class PlayerActivity extends Activity {
                 if (h <= 0 || !g.isTrackSupported(t) || (bitrate.containsKey(key) && bitrate.get(key) >= br)) continue;
                 bitrate.put(key, br);
                 byKey.put(key, new TrackSelectionOverride(g.getMediaTrackGroup(), t));
+                selectedByKey.put(key, manual && g.isTrackSelected(t));
                 names.put(key, qualityLabel(h, f.frameRate > 0 ? f.frameRate : playing != null && f.height == playing.height && f.bitrate == playing.bitrate ? measuredFps : 0));
             }
         }
@@ -1485,17 +1577,19 @@ public class PlayerActivity extends Activity {
         int cap = maxHeight(this);
         boolean capped = false;
         for (int key : byKey.keySet()) if (key / 1000 > cap) capped = true;
-        labels.add(capped ? App.t(R.string.player_auto_up_to, heightLabel(cap)) : App.t(R.string.player_auto));
+        String autoLabel = capped ? App.t(R.string.player_auto_up_to, heightLabel(cap)) : App.t(R.string.player_auto);
+        labels.add(autoLabel + (!manual ? "  \u2713" : ""));
         picks.add(null);
         for (Map.Entry<Integer, TrackSelectionOverride> en : byKey.entrySet()) {
-            labels.add(names.get(en.getKey()));
+            boolean sel = Boolean.TRUE.equals(selectedByKey.get(en.getKey()));
+            labels.add(names.get(en.getKey()) + (sel ? "  \u2713" : ""));
             picks.add(en.getValue());
         }
         sheet(App.t(R.string.player_quality), labels.toArray(new String[0]), (d, i) -> {
             TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon().clearOverridesOfType(C.TRACK_TYPE_VIDEO);
             if (picks.get(i) != null) b.addOverride(picks.get(i));
             player.setTrackSelectionParameters(b.build());
-            say(labels.get(i));
+            say(labels.get(i).replaceAll("\\s*\u2713$", ""));
         });
     }
 
@@ -1769,6 +1863,27 @@ public class PlayerActivity extends Activity {
         List<String> labels = new ArrayList<>();
         List<Runnable> acts = new ArrayList<>();
         List<Integer> icons = new ArrayList<>();
+        labels.add(App.t(R.string.player_quality) + " \u00B7 " + qualitySummary());
+        acts.add(this::pickQuality);
+        icons.add(R.drawable.ic_p_quality);
+        WebActivity page = WebActivity.active;
+        if (page != null && !page.servers.isEmpty()) {
+            String curSrv = "";
+            for (String[] v : page.servers.values()) if (!v[1].isEmpty()) curSrv = v[0];
+            labels.add(curSrv.isEmpty() ? App.t(R.string.player_servers) : App.t(R.string.player_servers_now, curSrv));
+            acts.add(this::pickServer);
+            icons.add(R.drawable.ic_p_servers);
+        }
+        if (chipSubs != null && chipSubs.getVisibility() == View.VISIBLE) {
+            labels.add(String.valueOf(chipSubs.getContentDescription()));
+            acts.add(() -> pickTrack(player.getCurrentTracks(), C.TRACK_TYPE_TEXT, App.t(R.string.player_subtitles), true));
+            icons.add(R.drawable.ic_p_subs);
+        }
+        if (chipAudio != null && chipAudio.getVisibility() == View.VISIBLE) {
+            labels.add(String.valueOf(chipAudio.getContentDescription()));
+            acts.add(() -> pickTrack(player.getCurrentTracks(), C.TRACK_TYPE_AUDIO, App.t(R.string.player_audio), false));
+            icons.add(R.drawable.ic_p_language);
+        }
         labels.add(App.t(R.string.player_speed_now, speedLabel(player.getPlaybackParameters().speed)));
         acts.add(this::pickSpeed);
         icons.add(R.drawable.ic_p_speed);
@@ -1795,7 +1910,7 @@ public class PlayerActivity extends Activity {
         icons.add(R.drawable.ic_p_home);
         int[] ids = new int[icons.size()];
         for (int i = 0; i < ids.length; i++) ids[i] = icons.get(i);
-        sheet(App.t(R.string.player_more), labels.toArray(new String[0]), ids, (d, i) -> acts.get(i).run());
+        sheet("Settings", labels.toArray(new String[0]), ids, (d, i) -> acts.get(i).run());
     }
 
     // ---- Volume boost & Dialog boost ----

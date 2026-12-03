@@ -49,6 +49,7 @@ public class Home extends Activity {
     private LinearLayout rootCol;
     private LinearLayout gridContainer;
     private TextView adBlockChip;
+    private TextView modeChip;
     private View firstCard;
 
     static int dp(Context c, float v) {
@@ -162,6 +163,7 @@ public class Home extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        updateModeChip();
         updateAdBlockChip();
         rebuildFavorites();
         if (App.tv && firstCard != null) {
@@ -206,6 +208,24 @@ public class Home extends Activity {
         lpSearch.rightMargin = dp(12);
         top.addView(searchBox, lpSearch);
 
+        // Browser Mode quick toggle pill (Desktop / Mobile / TV)
+        modeChip = new TextView(this);
+        modeChip.setTextSize(13);
+        modeChip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        modeChip.setPadding(dp(14), dp(10), dp(14), dp(10));
+        modeChip.setSingleLine(true);
+        focusStyle(modeChip, CARD, CARD_HI, dp(12));
+        modeChip.setOnClickListener(v -> {
+            String next = BrowserMode.next(BrowserMode.current());
+            BrowserMode.set(next);
+            updateModeChip();
+            Toast.makeText(this, "Browser mode: " + BrowserMode.label(next), Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams lpMode = new LinearLayout.LayoutParams(-2, -2);
+        lpMode.rightMargin = dp(10);
+        top.addView(modeChip, lpMode);
+        updateModeChip();
+
         // AdBlock quick toggle pill
         adBlockChip = new TextView(this);
         adBlockChip.setTextSize(13);
@@ -238,6 +258,12 @@ public class Home extends Activity {
         top.addView(settingsBtn, new LinearLayout.LayoutParams(-2, -2));
 
         rootCol.addView(top);
+    }
+
+    private void updateModeChip() {
+        if (modeChip == null) return;
+        modeChip.setText(BrowserMode.label(BrowserMode.current()));
+        modeChip.setTextColor(TEXT);
     }
 
     private void updateAdBlockChip() {
@@ -404,18 +430,20 @@ public class Home extends Activity {
     }
 
     private void openSettings() {
+        String modeNow = BrowserMode.current();
         boolean adOn = AdBlock.enabled();
         boolean autoPlayer = App.prefs.getBoolean("native", true);
         boolean urlBar = App.prefs.getBoolean("urlbar", true);
         boolean pointerOn = App.prefs.getBoolean("pointer", true);
-        boolean smoothVideo = App.prefs.getBoolean("cleanvideo", true);
+        boolean smoothVideo = App.prefs.getBoolean("cleanvideo", false);
         boolean googleSearch = Favorites.useGoogleSearch();
         int maxQ = App.prefs.getInt("maxQuality", 0);
-        String qVal = maxQ == 0 ? "Auto" : (maxQ >= 2160 ? "4K" : maxQ + "p");
+        String qVal = maxQ == 0 ? "Auto" : (maxQ >= 4320 ? "8K" : maxQ >= 2160 ? "4K" : maxQ + "p");
         String audioLang = App.prefs.getString("audioLang", "");
         String audioVal = audioLang.isEmpty() ? "Device" : audioLang.equals("orig") ? "Original" : audioLang;
 
         String[] items = {
+            "Browser mode: " + BrowserMode.label(modeNow),
             App.t(R.string.home_ad_block) + ": " + App.t(adOn ? R.string.home_on : R.string.home_off),
             "Custom blocked domains",
             "Refresh ad blocklist now (" + AdBlock.hosts.size() + " hosts)",
@@ -439,40 +467,43 @@ public class Home extends Activity {
             .setItems(items, (d, i) -> {
                 switch (i) {
                     case 0:
+                        pickBrowserMode();
+                        break;
+                    case 1:
                         App.prefs.edit().putBoolean("adblock", !adOn).apply();
                         updateAdBlockChip();
                         openSettings();
                         break;
-                    case 1:
+                    case 2:
                         editCustomDomainsDialog();
                         break;
-                    case 2:
+                    case 3:
                         Toast.makeText(this, "Refreshing ad blocklists...", Toast.LENGTH_SHORT).show();
                         App.io.execute(() -> {
                             boolean ok = AdBlock.refreshNow();
                             App.main.post(() -> Toast.makeText(this, ok ? "Blocklist updated (" + AdBlock.hosts.size() + " hosts)" : "Refresh failed", Toast.LENGTH_SHORT).show());
                         });
                         break;
-                    case 3:
+                    case 4:
                         App.prefs.edit().putBoolean("native", !autoPlayer).apply();
                         openSettings();
                         break;
-                    case 4:
+                    case 5:
                         App.prefs.edit().putBoolean("urlbar", !urlBar).apply();
                         openSettings();
                         break;
-                    case 5:
+                    case 6:
                         Favorites.setSearchEngine(googleSearch ? "ddg" : "google");
                         openSettings();
                         break;
-                    case 6:
+                    case 7:
                         App.prefs.edit().putBoolean("pointer", !pointerOn).apply();
                         openSettings();
                         break;
-                    case 7:
+                    case 8:
                         pickCursorLook();
                         break;
-                    case 8: {
+                    case 9: {
                         int cur = Pointer.size(), next = Pointer.SIZES[0];
                         for (int idx = 0; idx < Pointer.SIZES.length; idx++) {
                             if (Pointer.SIZES[idx] == cur) {
@@ -484,11 +515,11 @@ public class Home extends Activity {
                         openSettings();
                         break;
                     }
-                    case 9:
+                    case 10:
                         App.prefs.edit().putBoolean("cleanvideo", !smoothVideo).apply();
                         openSettings();
                         break;
-                    case 10: {
+                    case 11: {
                         int curQ = App.prefs.getInt("maxQuality", 0), nextQ = PlayerActivity.QUALITY_CAPS[0];
                         for (int idx = 0; idx < PlayerActivity.QUALITY_CAPS.length; idx++) {
                             if (PlayerActivity.QUALITY_CAPS[idx] == curQ) {
@@ -500,13 +531,13 @@ public class Home extends Activity {
                         openSettings();
                         break;
                     }
-                    case 11:
+                    case 12:
                         pickAudioLang();
                         break;
-                    case 12:
+                    case 13:
                         Subs.panel(this, false, () -> { }, () -> { });
                         break;
-                    case 13:
+                    case 14:
                         PlayerActivity.audioPanel(
                             this,
                             PlayerActivity::boostDb,
@@ -516,10 +547,10 @@ public class Home extends Activity {
                             () -> { }
                         );
                         break;
-                    case 14:
+                    case 15:
                         clearWebData();
                         break;
-                    case 15:
+                    case 16:
                         new AlertDialog.Builder(this)
                             .setTitle(App.t(R.string.home_clear_favorites_title))
                             .setPositiveButton(App.t(R.string.home_clear_all), (d2, w2) -> {
@@ -531,6 +562,23 @@ public class Home extends Activity {
                             .show();
                         break;
                 }
+            })
+            .show();
+    }
+
+    private void pickBrowserMode() {
+        String cur = BrowserMode.current();
+        String[] labels = {
+            "Desktop (4K full player)" + (BrowserMode.DESKTOP.equals(cur) ? "  \u2713" : ""),
+            "Mobile" + (BrowserMode.MOBILE.equals(cur) ? "  \u2713" : ""),
+            "TV" + (BrowserMode.TV.equals(cur) ? "  \u2713" : "")
+        };
+        new AlertDialog.Builder(this)
+            .setTitle("Browser mode")
+            .setItems(labels, (d, i) -> {
+                BrowserMode.set(BrowserMode.ALL[i]);
+                updateModeChip();
+                openSettings();
             })
             .show();
     }

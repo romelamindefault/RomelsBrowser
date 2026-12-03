@@ -43,6 +43,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -70,7 +71,7 @@ public class WebActivity extends Activity {
 
     static final String CHIP = "(()=>{if(document.getElementById('fp-native'))return;const b=document.createElement('button');b.id='fp-native';b.title='AnantPlayer';"
         + "try{b.innerHTML=" + JSONObject.quote(ICON_SVG) + "+'<span>AnantPlayer</span>'}catch(x){b.textContent='\\u25B6 AnantPlayer'}"
-        + "b.style.cssText='z-index:2147483647;display:flex;align-items:center;gap:7px;padding:5px 11px 5px 6px;font:600 13px sans-serif;color:#fff;background:rgba(22,15,32,.92);border:1px solid #ff3b5c;border-radius:9px;box-shadow:0 2px 8px rgba(0,0,0,.45)';"
+        + "b.style.cssText='z-index:2147483647;display:flex;align-items:center;gap:7px;padding:5px 11px 5px 6px;font:600 13px sans-serif;color:#fff;background:rgba(22,15,32,.92);border:1px solid rgba(255,255,255,.28);border-radius:9px;box-shadow:0 2px 8px rgba(0,0,0,.45)';"
         + "const big=sel=>{let best=null,area=0;for(const e of document.querySelectorAll(sel)){const r=e.getBoundingClientRect();if(r.width>=160&&r.height>=90&&r.width*r.height>area){area=r.width*r.height;best=r}}return best};"
         + "const place=()=>{const r=big('video')||big('iframe');const s=b.style;"
         + "if(r){s.position='absolute';s.top=(r.top+scrollY+8)+'px';s.left=(r.left+scrollX+8)+'px';s.right='';s.transform='';s.borderRadius='8px'}"
@@ -105,7 +106,9 @@ public class WebActivity extends Activity {
     volatile boolean scanDone;
     volatile boolean handoffWaiting;
     int scanGen, listsGen;
-    TextView urlBar;
+    LinearLayout topBar;
+    TextView urlBar, modeBadge, menuBadge;
+    ScriptHandler modeScriptHandle, adSkipScriptHandle;
     long mainNavAt;
     String lastOpened;
     long lastOpenedAt;
@@ -287,6 +290,8 @@ public class WebActivity extends Activity {
             finish();
             return;
         }
+        String mode = BrowserMode.current();
+        url = BrowserMode.adaptUrl(url, mode);
 
         siteUrl = getIntent().getStringExtra("siteUrl");
         if (siteUrl == null || siteUrl.isEmpty()) siteUrl = url;
@@ -300,19 +305,35 @@ public class WebActivity extends Activity {
         FrameLayout.LayoutParams wl = new FrameLayout.LayoutParams(-1, -1);
 
         if (App.prefs.getBoolean("urlbar", true)) {
+            int h = Home.dp(this, App.tv ? 34 : 32);
+            int pad = Home.dp(this, 10);
+            topBar = new LinearLayout(this);
+            topBar.setOrientation(LinearLayout.HORIZONTAL);
+            topBar.setGravity(Gravity.CENTER_VERTICAL);
+            topBar.setBackgroundColor(Home.CARD);
+            topBar.setPadding(pad, 0, Home.dp(this, 6), 0);
+
             urlBar = new TextView(this);
             urlBar.setSingleLine(true);
             urlBar.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             urlBar.setTextColor(Home.TEXT);
             urlBar.setTextSize(App.tv ? 13 : 12);
             urlBar.setGravity(Gravity.CENTER_VERTICAL);
-            int h = Home.dp(this, App.tv ? 30 : 28);
-            int pad = Home.dp(this, 10);
-            urlBar.setPadding(pad, 0, pad, 0);
-            urlBar.setBackgroundColor(Home.CARD);
             urlBar.setOnClickListener(v -> editAddress());
             urlBar.setText(url);
-            root.addView(urlBar, new FrameLayout.LayoutParams(-1, h, Gravity.TOP));
+            topBar.addView(urlBar, new LinearLayout.LayoutParams(0, -1, 1f));
+
+            modeBadge = topBadge(BrowserMode.label(mode), Home.CARD_HI, v -> pickBrowserMode());
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-2, Home.dp(this, 24));
+            mp.leftMargin = Home.dp(this, 6);
+            topBar.addView(modeBadge, mp);
+
+            menuBadge = topBadge("Menu", Home.CARD_HI, v -> openMenu());
+            LinearLayout.LayoutParams mnp = new LinearLayout.LayoutParams(-2, Home.dp(this, 24));
+            mnp.leftMargin = Home.dp(this, 6);
+            topBar.addView(menuBadge, mnp);
+
+            root.addView(topBar, new FrameLayout.LayoutParams(-1, h, Gravity.TOP));
             wl.topMargin = h;
         }
 
@@ -336,12 +357,11 @@ public class WebActivity extends Activity {
                 @Override public WebView web() { return web; }
                 @Override public boolean deliver(KeyEvent e) { return WebActivity.super.dispatchKeyEvent(e); }
                 @Override public boolean tapAt(float x, float y) {
-                    if (urlBar == null || fullscreen != null) return false;
-                    int[] at = new int[2];
-                    urlBar.getLocationInWindow(at);
-                    if (x < at[0] || y < at[1] || x > at[0] + urlBar.getWidth() || y > at[1] + urlBar.getHeight()) return false;
-                    editAddress();
-                    return true;
+                    if (fullscreen != null) return false;
+                    if (hitView(modeBadge, x, y)) { pickBrowserMode(); return true; }
+                    if (hitView(menuBadge, x, y)) { openMenu(); return true; }
+                    if (hitView(urlBar, x, y)) { editAddress(); return true; }
+                    return false;
                 }
             });
         }
@@ -363,8 +383,8 @@ public class WebActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        if (android.os.Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(true);
-        s.setUserAgentString(s.getUserAgentString().replace("; wv", "").replace(" Version/4.0", ""));
+        if (android.os.Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false);
+        s.setUserAgentString(BrowserMode.userAgent(mode));
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
 
         web.setWebViewClient(new WebViewClient() {
@@ -427,8 +447,9 @@ public class WebActivity extends Activity {
             }
 
             @Override public void onPageFinished(WebView v, String pageUrl) {
-                if (spatnav != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    v.evaluateJavascript(spatnav, null);
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    v.evaluateJavascript(BrowserMode.script(BrowserMode.current()), null);
+                    if (spatnav != null) v.evaluateJavascript(spatnav, null);
                 }
                 if (AdBlock.enabled()) {
                     v.evaluateJavascript(AdBlock.AD_SKIP_SCRIPT, null);
@@ -450,8 +471,9 @@ public class WebActivity extends Activity {
                 WebViewCompat.addDocumentStartJavaScript(web, frameHook, Collections.singleton("*"));
             } catch (IOException ignored) {
             }
+            modeScriptHandle = WebViewCompat.addDocumentStartJavaScript(web, BrowserMode.script(mode), Collections.singleton("*"));
             if (AdBlock.enabled()) {
-                WebViewCompat.addDocumentStartJavaScript(web, AdBlock.AD_SKIP_SCRIPT, Collections.singleton("*"));
+                adSkipScriptHandle = WebViewCompat.addDocumentStartJavaScript(web, AdBlock.AD_SKIP_SCRIPT, Collections.singleton("*"));
             }
         }
         if (App.tv) {
@@ -711,6 +733,7 @@ public class WebActivity extends Activity {
                             ("q".equals(kind) ? qualities : "a".equals(kind) ? audios : servers)
                                 .put(o.getString("k"), new String[]{o.getString("label"), o.optBoolean("on") ? "1" : ""});
                         }
+                        if (PlayerActivity.current != null) PlayerActivity.current.refreshChips();
                     } catch (Exception ignored) {
                     }
                 });
@@ -765,7 +788,7 @@ public class WebActivity extends Activity {
         }
 
         @JavascriptInterface public boolean cleanVideo() {
-            return App.prefs.getBoolean("cleanvideo", true);
+            return App.prefs.getBoolean("cleanvideo", false);
         }
 
         @JavascriptInterface public boolean pointer() {
@@ -831,6 +854,64 @@ public class WebActivity extends Activity {
 
     @Override public boolean onKeyUp(int k, KeyEvent e) {
         if (k != KeyEvent.KEYCODE_MENU) return super.onKeyUp(k, e);
+        openMenu();
+        return true;
+    }
+
+    TextView topBadge(String text, int bgColor, View.OnClickListener onClick) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Home.TEXT);
+        t.setTextSize(App.tv ? 12 : 11);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setGravity(Gravity.CENTER);
+        int hPad = Home.dp(this, 8);
+        t.setPadding(hPad, 0, hPad, 0);
+        t.setBackground(Home.rounded(bgColor, Home.dp(this, 6)));
+        t.setOnClickListener(onClick);
+        return t;
+    }
+
+    static boolean hitView(View v, float x, float y) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return false;
+        int[] at = new int[2];
+        v.getLocationInWindow(at);
+        return x >= at[0] && y >= at[1] && x <= at[0] + v.getWidth() && y <= at[1] + v.getHeight();
+    }
+
+    void pickBrowserMode() {
+        String cur = BrowserMode.current();
+        String[] labels = {
+            "Desktop (4K full player)" + (BrowserMode.DESKTOP.equals(cur) ? "  \u2713" : ""),
+            "Mobile" + (BrowserMode.MOBILE.equals(cur) ? "  \u2713" : ""),
+            "TV" + (BrowserMode.TV.equals(cur) ? "  \u2713" : "")
+        };
+        new AlertDialog.Builder(this)
+            .setTitle("Browser mode")
+            .setItems(labels, (d, i) -> applyBrowserMode(BrowserMode.ALL[i]))
+            .show();
+    }
+
+    void applyBrowserMode(String nextMode) {
+        String norm = BrowserMode.normalize(nextMode);
+        BrowserMode.set(norm);
+        if (modeBadge != null) modeBadge.setText(BrowserMode.label(norm));
+        web.getSettings().setUserAgentString(BrowserMode.userAgent(norm));
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            if (modeScriptHandle != null) {
+                modeScriptHandle.remove();
+                modeScriptHandle = null;
+            }
+            modeScriptHandle = WebViewCompat.addDocumentStartJavaScript(web, BrowserMode.script(norm), Collections.singleton("*"));
+        }
+        String cur = web.getUrl();
+        String adapted = BrowserMode.adaptUrl(cur, norm);
+        toast("Mode: " + BrowserMode.label(norm));
+        if (adapted != null && !adapted.equals(cur)) web.loadUrl(adapted);
+        else web.reload();
+    }
+
+    void openMenu() {
         String curUrl = web.getUrl();
         String curTitle = String.valueOf(web.getTitle());
         List<String> items = new ArrayList<>();
@@ -840,6 +921,8 @@ public class WebActivity extends Activity {
         acts.add(this::editAddress);
         items.add(App.t(R.string.web_reload));
         acts.add(web::reload);
+        items.add("Browser mode: " + BrowserMode.label(BrowserMode.current()));
+        acts.add(this::pickBrowserMode);
 
         if (curUrl != null && !curUrl.isEmpty()) {
             boolean fav = Favorites.isFavorite(curUrl);
@@ -864,7 +947,17 @@ public class WebActivity extends Activity {
         boolean ab = AdBlock.enabled();
         items.add(App.t(R.string.home_ad_block) + ": " + App.t(ab ? R.string.home_on : R.string.home_off));
         acts.add(() -> {
-            App.prefs.edit().putBoolean("adblock", !ab).apply();
+            boolean nextAb = !ab;
+            App.prefs.edit().putBoolean("adblock", nextAb).apply();
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                if (adSkipScriptHandle != null) {
+                    adSkipScriptHandle.remove();
+                    adSkipScriptHandle = null;
+                }
+                if (nextAb) {
+                    adSkipScriptHandle = WebViewCompat.addDocumentStartJavaScript(web, AdBlock.AD_SKIP_SCRIPT, Collections.singleton("*"));
+                }
+            }
             web.reload();
         });
 
@@ -875,7 +968,7 @@ public class WebActivity extends Activity {
                 pointer.switchMode();
             });
         }
-        boolean clean = App.prefs.getBoolean("cleanvideo", true);
+        boolean clean = App.prefs.getBoolean("cleanvideo", false);
         items.add(App.t(clean ? R.string.web_smooth_on : R.string.web_smooth_off));
         acts.add(() -> {
             App.prefs.edit().putBoolean("cleanvideo", !clean).apply();
@@ -886,7 +979,6 @@ public class WebActivity extends Activity {
 
         new AlertDialog.Builder(this).setTitle(site)
             .setItems(items.toArray(new String[0]), (d, i) -> acts.get(i).run()).show();
-        return true;
     }
 
     String siteKey() {
