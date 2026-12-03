@@ -226,27 +226,6 @@ object WebViewScripts {
             "defScr('availHeight',2160);" +
             "}" +
             "}catch(e){}" +
-            "try{" +
-            "var mc=window.navigator&&window.navigator.mediaCapabilities;" +
-            "if(mc&&typeof mc.decodingInfo==='function'&&!mc.decodingInfo.__obsWrapped){" +
-            "var origDecoding=mc.decodingInfo.bind(mc);" +
-            "var wrappedDecoding=function(cfg){" +
-            "try{" +
-            "var v=cfg&&cfg.video;" +
-            "var ct=v&&typeof v.contentType==='string'?v.contentType:'';" +
-            "var w=v&&typeof v.width==='number'?v.width:0;" +
-            "if(w>=2560&&ct&&window.MediaSource&&typeof window.MediaSource.isTypeSupported==='function'&&window.MediaSource.isTypeSupported(ct)){" +
-            "return Promise.resolve({supported:true,smooth:true,powerEfficient:true});" +
-            "}" +
-            "}catch(e){}" +
-            "return origDecoding(cfg);" +
-            "};" +
-            "wrappedDecoding.__obsWrapped=true;" +
-            "try{" +
-            "Object.defineProperty(mc,'decodingInfo',{configurable:true,enumerable:true,writable:true,value:wrappedDecoding});" +
-            "}catch(e){mc.decodingInfo=wrappedDecoding;}" +
-            "}" +
-            "}catch(e){}" +
             "}catch(e){}" +
             "})();"
 
@@ -279,77 +258,6 @@ object WebViewScripts {
             "}" +
             "}catch(e){}" +
             "}" +
-            "var lastManifestUrl='';" +
-            "function inspectManifestText(url,txt){" +
-            "try{" +
-            "if(!url||!txt||url===lastManifestUrl){return;}" +
-            "var abs=absUrl(url);" +
-            "if(!abs||abs.indexOf('http')!==0){return;}" +
-            "var head=String(txt).slice(0,256).replace(/^\\s+/,'');" +
-            "if(head.indexOf('#EXTM3U')===0&&head.indexOf('#EXT-X-')>=0){" +
-            "lastManifestUrl=url;" +
-            "reportStream(abs,'application/x-mpegURL');" +
-            "}else if(head.indexOf('<MPD')>=0||head.indexOf('xmlns=\"urn:mpeg:dash:schema:mpd')>=0){" +
-            "lastManifestUrl=url;" +
-            "reportStream(abs,'application/dash+xml');" +
-            "}" +
-            "}catch(e){}" +
-            "}" +
-            "try{" +
-            "if(typeof window.fetch==='function'&&!window.fetch.__romelsMediaWrapped){" +
-            "var prevFetch=window.fetch;" +
-            "var wrappedFetch=function(input){" +
-            "var p=prevFetch.apply(window,arguments);" +
-            "try{" +
-            "var reqUrl=(input&&typeof input==='object'&&input.url)?input.url:String(input||'');" +
-            "if(p&&typeof p.then==='function'&&reqUrl&&reqUrl.indexOf('.ts')<0&&reqUrl.indexOf('.m4s')<0){" +
-            "p.then(function(resp){" +
-            "try{" +
-            "if(resp&&resp.ok&&typeof resp.clone==='function'){" +
-            "var cType=(resp.headers&&resp.headers.get)?String(resp.headers.get('content-type')||'').toLowerCase():'';" +
-            "if(!cType||cType.indexOf('mpegurl')>=0||cType.indexOf('dash')>=0||cType.indexOf('text/')>=0||cType.indexOf('octet-stream')>=0){" +
-            "resp.clone().text().then(function(t){inspectManifestText(resp.url||reqUrl,t);}).catch(function(){});" +
-            "}" +
-            "}" +
-            "}catch(e){}" +
-            "}).catch(function(){});" +
-            "}" +
-            "}catch(e){}" +
-            "return p;" +
-            "};" +
-            "wrappedFetch.__romelsMediaWrapped=true;" +
-            "window.fetch=wrappedFetch;" +
-            "}" +
-            "}catch(e){}" +
-            "try{" +
-            "if(window.XMLHttpRequest&&XMLHttpRequest.prototype&&!XMLHttpRequest.prototype.open.__romelsMediaWrapped){" +
-            "var origXhrOpen=XMLHttpRequest.prototype.open;" +
-            "var wrappedXhrOpen=function(method,url){" +
-            "this.__romelsReqUrl=String(url||'');" +
-            "return origXhrOpen.apply(this,arguments);" +
-            "};" +
-            "wrappedXhrOpen.__romelsMediaWrapped=true;" +
-            "XMLHttpRequest.prototype.open=wrappedXhrOpen;" +
-            "var origXhrSend=XMLHttpRequest.prototype.send;" +
-            "XMLHttpRequest.prototype.send=function(){" +
-            "try{" +
-            "var xhr=this;" +
-            "if(!xhr.__romelsLoadHooked){" +
-            "xhr.__romelsLoadHooked=true;" +
-            "xhr.addEventListener('load',function(){" +
-            "try{" +
-            "var rt=xhr.responseType||'';" +
-            "if((rt===''||rt==='text')&&xhr.responseText&&xhr.responseText.length>12&&xhr.responseText.length<524288){" +
-            "inspectManifestText(xhr.responseURL||xhr.__romelsReqUrl,xhr.responseText);" +
-            "}" +
-            "}catch(e){}" +
-            "});" +
-            "}" +
-            "}catch(e){}" +
-            "return origXhrSend.apply(this,arguments);" +
-            "};" +
-            "}" +
-            "}catch(e){}" +
             "window.__romelsScanMediaControls=function(){" +
             "try{" +
             "if(!window.__romelsBridge){return;}" +
@@ -608,16 +516,8 @@ object WebViewScripts {
             "})();"
     }
 
-    fun buildAnantDocumentStartScript(viewMode: BrowserViewMode): String {
-        val viewModeJs = buildViewModeScript(viewMode)
-        return "(function(){" +
-            "try{" +
-            "var h=(window.location&&window.location.hostname)?window.location.hostname.toLowerCase():'';" +
-            "var isYt=(h==='youtube.com'||h.slice(-12)==='.youtube.com'||h==='youtu.be'||h.slice(-9)==='.youtu.be'||h==='youtube-nocookie.com'||h.slice(-19)==='.youtube-nocookie.com');" +
-            "if(!isYt){$viewModeJs}" +
-            "}catch(e){}" +
-            "})();" +
-            YouTubeTvMode.TIZENTUBE_SCRIPT +
+    fun buildAnantDocumentStartScript(viewMode: BrowserViewMode): String =
+        buildViewModeScript(viewMode) +
+            YOUTUBE_4K_HINT_SCRIPT +
             ANANT_MEDIA_INSPECTOR_SCRIPT
-    }
 }

@@ -13,11 +13,10 @@ import com.obsidian.tvbrowser.player.WebPageMediaOptions
 import com.obsidian.tvbrowser.player.WebServerOption
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 
 /**
  * Receives AnantPlay-style stream manifests, subtitles, quality sources, server switchers,
- * and episode navigation discovered inside the webpage DOM or fetch/XHR responses.
+ * and episode navigation discovered inside the webpage DOM.
  */
 class WebMediaBridge(
     private val isTabActive: () -> Boolean,
@@ -212,21 +211,10 @@ class WebMediaBridge(
                     pageUrl.startsWith("https://", ignoreCase = true))
             ) {
                 put("Referer", pageUrl)
-                if (!containsKey("Origin")) {
-                    runCatching {
-                        val u = URI(pageUrl)
-                        if (!u.scheme.isNullOrBlank() && !u.host.isNullOrBlank()) {
-                            val port = if (u.port > 0) ":${u.port}" else ""
-                            put("Origin", "${u.scheme}://${u.host}$port")
-                        }
-                    }
-                }
             }
             if (!containsKey("Cookie")) {
                 val cookie = runCatching {
-                    val cm = CookieManager.getInstance()
-                    cm.getCookie(mediaUrl)?.takeIf { it.isNotBlank() }
-                        ?: pageUrl.takeIf { it.isNotBlank() }?.let { cm.getCookie(it) }
+                    CookieManager.getInstance().getCookie(mediaUrl)?.takeIf { it.isNotBlank() }
                 }.getOrNull()
                 if (!cookie.isNullOrBlank()) {
                     put("Cookie", cookie)

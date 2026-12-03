@@ -7,7 +7,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -106,7 +105,6 @@ class BrowserController {
     var showQrModal by mutableStateOf(false)
     var editingFavorite by mutableStateOf<Favorite?>(null)
     var isVideoFullscreen by mutableStateOf(false)
-    var isYouTubeTvMode by mutableStateOf(false)
     var activeNativeStream by mutableStateOf<DetectedStream?>(null)
     var lastDetectedStream by mutableStateOf<DetectedStream?>(null)
     var detectedSubtitles by mutableStateOf<List<ExternalSubtitleTrack>>(emptyList())
@@ -202,7 +200,6 @@ fun BrowserApp(
     var serverSwitchTimeoutJob by remember { mutableStateOf<Job?>(null) }
     var pendingAutoOpenJob by remember { mutableStateOf<Job?>(null) }
     var pendingSwitchStartPosMs by remember { mutableStateOf(0L) }
-    var shownYouTubeHint by remember { mutableStateOf(false) }
     var floatingPillBounds by remember { mutableStateOf<RectF?>(null) }
     var fullscreenPillVisible by remember { mutableStateOf(true) }
     var fullscreenPillActivityTick by remember { mutableIntStateOf(0) }
@@ -238,7 +235,6 @@ fun BrowserApp(
         controller.editingFavorite = null
         controller.showSettings = false
         controller.exitVideoFullscreen()
-        controller.tabManager?.setActiveTabPaused(true)
         controller.fullscreenVideoContainer?.visibility = View.GONE
         controller.cursorLayout?.visibility = View.GONE
         host.visibility = View.VISIBLE
@@ -309,12 +305,11 @@ fun BrowserApp(
             openNativePlayer(enriched, startPositionMs = resumeMs)
         } else if (latestNativePlayerEnabled &&
             !controller.isHomeScreen &&
-            !controller.isYouTubeTvMode &&
             !controller.isNativePlayerActive &&
             !controller.hasAnyModalOpen &&
             key !in controller.dismissedStreamKeys
         ) {
-            // AnantPlay-style 700ms debounced hand-off: let webpage master.m3u8, subtitles & servers finish settling
+            // 700ms debounced hand-off: let master.m3u8, subtitles & servers finish settling
             controller.tabManager?.scanActivePageControls()
             pendingAutoOpenJob?.cancel()
             pendingAutoOpenJob = scope.launch {
@@ -323,7 +318,6 @@ fun BrowserApp(
                 val targetKey = streamDismissKey(target)
                 if (latestNativePlayerEnabled &&
                     !controller.isHomeScreen &&
-                    !controller.isYouTubeTvMode &&
                     !controller.isNativePlayerActive &&
                     !controller.hasAnyModalOpen &&
                     targetKey !in controller.dismissedStreamKeys
@@ -412,7 +406,6 @@ fun BrowserApp(
     val canGoForward = activeTab?.canGoForward == true
     val isLoading = activeTab?.isLoading == true
     val loadProgress = activeTab?.progress ?: 100
-    controller.isYouTubeTvMode = activeTab?.isYouTubeTv == true
 
     var isUpdatingLists by remember { mutableStateOf(false) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -458,16 +451,12 @@ fun BrowserApp(
                 it.copy(isActive = it.id == option.id)
             }
         )
-        tabManager.setActiveTabPaused(false)
         tabManager.clickActiveServer(option.id)
 
         serverSwitchTimeoutJob = scope.launch {
             delay(12_000L)
             if (controller.isAwaitingServerSwitch) {
                 cancelServerSwitchTimeout()
-                if (controller.isNativePlayerActive) {
-                    tabManager.setActiveTabPaused(true)
-                }
             }
         }
     }
@@ -481,16 +470,12 @@ fun BrowserApp(
         controller.detectedQualitySources = emptyList()
         controller.dismissedStreamKeys.clear()
         nativePlayerController.setSwitchingServer(label)
-        tabManager.setActiveTabPaused(false)
         tabManager.clickActiveEpisode(direction)
 
         serverSwitchTimeoutJob = scope.launch {
             delay(12_000L)
             if (controller.isAwaitingServerSwitch) {
                 cancelServerSwitchTimeout()
-                if (controller.isNativePlayerActive) {
-                    tabManager.setActiveTabPaused(true)
-                }
             }
         }
     }
@@ -508,7 +493,6 @@ fun BrowserApp(
         controller.activeNativeStream = null
         controller.nativePlayerHost?.visibility = View.GONE
         controller.cursorLayout?.visibility = View.VISIBLE
-        tabManager.setActiveTabPaused(false)
     }
 
     LaunchedEffect(controller.cursorLayout) {
@@ -597,17 +581,6 @@ fun BrowserApp(
         }
     }
 
-    LaunchedEffect(controller.isYouTubeTvMode, controller.isHomeScreen) {
-        if (controller.isYouTubeTvMode && !controller.isHomeScreen && !shownYouTubeHint) {
-            shownYouTubeHint = true
-            Toast.makeText(
-                context,
-                "YouTube TV Mode · Remote D-Pad active · Hold Back or Menu for Browser Bar",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
     LaunchedEffect(pendingExternalUrl) {
         if (!pendingExternalUrl.isNullOrBlank()) {
             controller.pendingNewTab = true
@@ -640,13 +613,12 @@ fun BrowserApp(
 
     LaunchedEffect(
         allowWebFocus,
-        controller.isYouTubeTvMode,
         controller.isHomeScreen,
         controller.isVideoFullscreen,
         controller.isNativePlayerActive
     ) {
         controller.cursorLayout?.let { cl ->
-            cl.setCursorEnabled(allowWebFocus && !controller.isYouTubeTvMode)
+            cl.setCursorEnabled(allowWebFocus)
             syncCursorLayoutFocus(
                 cl = cl,
                 allowWebFocus = allowWebFocus,

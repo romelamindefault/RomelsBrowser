@@ -68,7 +68,6 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildViewModeScript(BrowserViewMode.MOBILE),
             WebViewScripts.buildViewModeScript(BrowserViewMode.TV),
             WebViewScripts.YOUTUBE_4K_HINT_SCRIPT,
-            YouTubeTvMode.TIZENTUBE_SCRIPT,
             WebViewScripts.ANANT_MEDIA_INSPECTOR_SCRIPT,
             WebViewScripts.PAUSE_ALL_MEDIA_SCRIPT,
             WebViewScripts.TRIGGER_SCAN_CONTROLS_SCRIPT,
@@ -183,38 +182,5 @@ class UrlUtilsAndEs5ScriptsTest {
         assertTrue(WebViewScripts.buildViewModeScript(BrowserViewMode.DESKTOP).contains("Win32"))
         assertTrue(WebViewScripts.buildViewModeScript(BrowserViewMode.MOBILE).contains("Pixel 8"))
         assertTrue(WebViewScripts.buildViewModeScript(BrowserViewMode.TV).contains("Android TV"))
-    }
-
-    @Test
-    fun youTubeTvMode_rewritesAllYouTubeUrlsAndIgnoresOtherSites() {
-        assertTrue(YouTubeTvMode.isYouTubeUrl("https://www.youtube.com/"))
-        assertTrue(YouTubeTvMode.isYouTubeUrl("https://m.youtube.com/watch?v=LXb3EKWsInQ"))
-        assertTrue(YouTubeTvMode.isYouTubeUrl("https://youtu.be/LXb3EKWsInQ"))
-        assertFalse(YouTubeTvMode.isYouTubeUrl("https://vimeo.com/123456"))
-
-        assertEquals(
-            "https://www.youtube.com/tv",
-            YouTubeTvMode.toYouTubeTvUrl("https://www.youtube.com/")
-        )
-        assertEquals(
-            "https://www.youtube.com/tv#/watch?v=LXb3EKWsInQ",
-            YouTubeTvMode.toYouTubeTvUrl("https://www.youtube.com/watch?v=LXb3EKWsInQ&t=5")
-        )
-        assertEquals(
-            "https://www.youtube.com/tv#/watch?v=dQw4w9WgXcQ",
-            YouTubeTvMode.toYouTubeTvUrl("https://youtu.be/dQw4w9WgXcQ")
-        )
-        assertEquals(
-            "https://www.youtube.com/tv#/watch?v=dQw4w9WgXcQ",
-            YouTubeTvMode.toYouTubeTvUrl("https://www.youtube.com/shorts/dQw4w9WgXcQ")
-        )
-        assertEquals(
-            "https://www.youtube.com/tv#/search?q=4k+hdr",
-            YouTubeTvMode.toYouTubeTvUrl("https://www.youtube.com/results?search_query=4k+hdr")
-        )
-        assertEquals(
-            "https://example.org/watch?v=123",
-            YouTubeTvMode.toYouTubeTvUrl("https://example.org/watch?v=123")
-        )
     }
 }
