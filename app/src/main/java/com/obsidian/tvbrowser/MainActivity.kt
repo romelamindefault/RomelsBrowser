@@ -211,17 +211,59 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 3. Route D-pad & Center/Enter to virtual cursor when browsing cleanly (yield while IME is open)
-        val isBrowsingWithCursor = !controller.isHomeScreen &&
+        // 3. YouTube TV Mode (TizenTube Cobalt) sends D-pad, OK, and media keys straight into WebView;
+        // all other browsing routes through the virtual cursor when no modal/overlay is open.
+        val isBrowsingCleanly = !controller.isHomeScreen &&
             !controller.showOverlay &&
             !controller.hasAnyModalOpen
 
-        if (isBrowsingWithCursor && controller.cursorLayout?.isImeVisible != true) {
-            val handled = controller.cursorLayout?.handleKeyEvent(event) == true
-            if (handled) return true
+        if (isBrowsingCleanly && controller.cursorLayout?.isImeVisible != true) {
+            if (controller.isYouTubeTvMode) {
+                val webView = controller.tabManager?.getActiveWebView()
+                if (webView != null && isYouTubeTvRemoteKey(event.keyCode)) {
+                    if (!webView.hasFocus()) {
+                        webView.requestFocus()
+                    }
+                    val mappedEvent = if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+                        KeyEvent(
+                            event.downTime,
+                            event.eventTime,
+                            event.action,
+                            KeyEvent.KEYCODE_ENTER,
+                            event.repeatCount,
+                            event.metaState,
+                            event.deviceId,
+                            event.scanCode,
+                            event.flags,
+                            event.source
+                        )
+                    } else {
+                        event
+                    }
+                    return webView.dispatchKeyEvent(mappedEvent)
+                }
+            } else {
+                val handled = controller.cursorLayout?.handleKeyEvent(event) == true
+                if (handled) return true
+            }
         }
 
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun isYouTubeTvRemoteKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_PLAY,
+        KeyEvent.KEYCODE_MEDIA_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_REWIND,
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> true
+        else -> false
     }
 
     private fun handleShortBack() {
@@ -242,6 +284,15 @@ class MainActivity : ComponentActivity() {
         }
         if (!controller.isHomeScreen) {
             val webView = controller.tabManager?.getActiveWebView()
+            if (controller.isYouTubeTvMode && webView != null) {
+                if (!webView.hasFocus()) {
+                    webView.requestFocus()
+                }
+                val now = android.os.SystemClock.uptimeMillis()
+                webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE, 0))
+                webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE, 0))
+                return
+            }
             if (webView != null && webView.canGoBack()) {
                 webView.goBack()
             } else {

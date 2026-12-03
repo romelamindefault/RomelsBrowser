@@ -38,8 +38,8 @@ import java.util.Locale
 @OptIn(UnstableApi::class)
 enum class VideoAspectMode(val label: String, val resizeMode: Int) {
     FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
-    ZOOM("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
-    FILL("Fill", AspectRatioFrameLayout.RESIZE_MODE_FILL);
+    ZOOM("Fill", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+    FILL("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL);
 
     fun next(): VideoAspectMode = when (this) {
         FIT -> ZOOM

@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -35,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,8 +46,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -65,15 +71,31 @@ import com.obsidian.tvbrowser.ui.theme.speedExit
 import com.obsidian.tvbrowser.ui.theme.speedFocusScale
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class PlayerDrawer {
     NONE,
     SERVERS,
     QUALITY,
     AUDIO,
-    SUBTITLES
+    SUBTITLES,
+    SETTINGS
 }
 
+private val AnantAccent = Color(0xFFFF3B5C)
+private val AnantSheetBg = Color(0xFA16131C)
+private val AnantTooltipBg = Color(0xFF16131C)
+private val AnantMuted = Color(0xFF9690A3)
+private val AnantCircleBg = Color(0x40000000)
+private val AnantFocusFill = Color(0x40FFFFFF)
+private val AnantRowFocusFill = Color(0x29FFFFFF)
+
+/**
+ * Native Media3 ExoPlayer HUD styled to match AnantPlay's player skin:
+ * top-left circle Back + title/resolution, dead-center Rewind / Play / Forward discs,
+ * crimson-coral `#FF3B5C` seekbar, bottom-right icon chips with dark tooltip,
+ * and full-height `#FA16131C` right-edge drawer sheets.
+ */
 @Composable
 fun NativeVideoPlayerOverlay(
     uiState: NativePlayerUiState,
@@ -102,14 +124,17 @@ fun NativeVideoPlayerOverlay(
     var interactionTick by remember { mutableIntStateOf(0) }
     var seekBadgeText by remember { mutableStateOf<String?>(null) }
     var seekBadgeTick by remember { mutableIntStateOf(0) }
+    var focusedChipTip by remember { mutableStateOf<String?>(null) }
+    var focusBottomChipOnReveal by remember { mutableStateOf(false) }
 
     val latestState by rememberUpdatedState(uiState)
     val latestHudVisible by rememberUpdatedState(hudVisible)
     val latestDrawer by rememberUpdatedState(activeDrawer)
 
+    val backBtnFocus = remember { FocusRequester() }
     val playPauseFocus = remember { FocusRequester() }
     val seekBarFocus = remember { FocusRequester() }
-    val webPlayerBtnFocus = remember { FocusRequester() }
+    val qualityChipFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     val drawerFirstFocus = remember { FocusRequester() }
 
@@ -131,6 +156,7 @@ fun NativeVideoPlayerOverlay(
         ) {
             delay(4000L)
             hudVisible = false
+            focusedChipTip = null
         }
     }
 
@@ -147,7 +173,12 @@ fun NativeVideoPlayerOverlay(
             runCatching { retryFocus.requestFocus() }
         } else if (hudVisible && activeDrawer == PlayerDrawer.NONE) {
             withFrameNanos { }
-            runCatching { playPauseFocus.requestFocus() }
+            if (focusBottomChipOnReveal) {
+                focusBottomChipOnReveal = false
+                runCatching { qualityChipFocus.requestFocus() }
+            } else {
+                runCatching { playPauseFocus.requestFocus() }
+            }
         }
     }
 
@@ -159,6 +190,12 @@ fun NativeVideoPlayerOverlay(
             withFrameNanos { }
             runCatching { playPauseFocus.requestFocus() }
         }
+    }
+
+    fun hideBackToVideoAfterPick() {
+        activeDrawer = PlayerDrawer.NONE
+        focusedChipTip = null
+        hudVisible = false
     }
 
     DisposableEffect(Unit) {
@@ -223,7 +260,7 @@ fun NativeVideoPlayerOverlay(
                             KeyEvent.KEYCODE_DPAD_LEFT -> {
                                 if (ev.action == KeyEvent.ACTION_DOWN) {
                                     onSeekBy(-SEEK_STEP_MS)
-                                    seekBadgeText = "-10s"
+                                    seekBadgeText = "\u25C0\u25C0  -10s"
                                     seekBadgeTick++
                                 }
                                 true
@@ -232,7 +269,7 @@ fun NativeVideoPlayerOverlay(
                             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                                 if (ev.action == KeyEvent.ACTION_DOWN) {
                                     onSeekBy(SEEK_STEP_MS)
-                                    seekBadgeText = "+10s"
+                                    seekBadgeText = "+10s  \u25B6\u25B6"
                                     seekBadgeTick++
                                 }
                                 true
@@ -242,6 +279,16 @@ fun NativeVideoPlayerOverlay(
                             KeyEvent.KEYCODE_ENTER -> {
                                 if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) {
                                     onTogglePlayPause()
+                                    focusBottomChipOnReveal = false
+                                    hudVisible = true
+                                    interactionTick++
+                                }
+                                true
+                            }
+
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) {
+                                    focusBottomChipOnReveal = true
                                     hudVisible = true
                                     interactionTick++
                                 }
@@ -249,9 +296,9 @@ fun NativeVideoPlayerOverlay(
                             }
 
                             KeyEvent.KEYCODE_DPAD_UP,
-                            KeyEvent.KEYCODE_DPAD_DOWN,
                             KeyEvent.KEYCODE_MENU -> {
                                 if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) {
+                                    focusBottomChipOnReveal = false
                                     hudVisible = true
                                     interactionTick++
                                 }
@@ -264,6 +311,7 @@ fun NativeVideoPlayerOverlay(
                         if (keyCode == KeyEvent.KEYCODE_MENU) {
                             if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) {
                                 hudVisible = false
+                                focusedChipTip = null
                             }
                             true
                         } else {
@@ -282,31 +330,49 @@ fun NativeVideoPlayerOverlay(
         }
     }
 
+    val activeSrvLabel = webOptions.servers.firstOrNull { it.isActive }?.label
+    val selectedQualityLabel = uiState.qualityChoices
+        .firstOrNull { it.id == uiState.selectedQualityId }
+        ?.label
+        ?.substringBefore(" \u00B7")
+        ?: "Auto"
+    val qualityTipValue = if (selectedQualityLabel == "Auto" && uiState.videoHeight > 0) {
+        if (uiState.videoHeight >= 2160) "2160p 4K" else "${uiState.videoHeight}p"
+    } else {
+        selectedQualityLabel
+    }
+    val selectedSubtitleLabel = uiState.subtitleChoices
+        .firstOrNull { it.id == uiState.selectedSubtitleId }
+        ?.label
+        ?: "Off"
+
     Box(modifier = modifier.fillMaxSize()) {
+        // AnantPlay seek / status notice pill (top-center)
         if (seekBadgeText != null && !hudVisible) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 28.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(ObsidianColors.Surface.copy(alpha = 0.90f))
-                    .padding(horizontal = 20.dp, vertical = 10.dp)
+                    .padding(top = 36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xAA000000))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
                 Text(
                     text = seekBadgeText ?: "",
-                    color = ObsidianColors.Accent,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }
 
+        // Buffering / switching indicator
         if ((uiState.isSwitchingServer || uiState.isBuffering) && uiState.errorMessage == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.Black.copy(alpha = 0.78f))
+                    .background(Color(0xB3000000))
                     .padding(horizontal = 20.dp, vertical = 10.dp)
             ) {
                 val statusText = if (uiState.isSwitchingServer) {
@@ -316,37 +382,38 @@ fun NativeVideoPlayerOverlay(
                 }
                 Text(
                     text = statusText,
-                    color = if (uiState.isSwitchingServer) ObsidianColors.Accent else ObsidianColors.TextPrimary,
+                    color = if (uiState.isSwitchingServer) AnantAccent else Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
         }
 
+        // Error overlay with Retry / Open Web Player fallback
         if (uiState.errorMessage != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianColors.OverlayScrim),
+                    .background(Color(0xD6000000)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     modifier = Modifier
                         .widthIn(min = 380.dp, max = 560.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ObsidianColors.Surface)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(AnantSheetBg)
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
                         text = "Hardware Player Could Not Open Stream",
-                        color = ObsidianColors.Danger,
+                        color = AnantAccent,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = uiState.errorMessage,
-                        color = ObsidianColors.TextSecondary,
+                        color = AnantMuted,
                         fontSize = 13.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
@@ -372,90 +439,145 @@ fun NativeVideoPlayerOverlay(
             }
         }
 
+        // Main AnantPlay Overlay HUD (visible while paused or interacting; hidden during drawer)
         AnimatedVisibility(
-            visible = (hudVisible || !uiState.isPlaying) && uiState.errorMessage == null,
+            visible = (hudVisible || !uiState.isPlaying) &&
+                uiState.errorMessage == null &&
+                activeDrawer == PlayerDrawer.NONE,
             enter = speedEnter(speedMode),
             exit = speedExit(speedMode)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                // Top Gradient Bar: 48dp Circle Back + Title + Resolution / Metadata subtitle
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
+                                listOf(Color(0xCC000000), Color.Transparent)
                             )
                         )
-                        .padding(horizontal = 28.dp, vertical = 20.dp),
+                        .padding(start = 16.dp, top = 14.dp, end = 24.dp, bottom = 28.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    AnantCircleButton(
+                        icon = ObsidianIcons.ArrowLeft,
+                        contentDescription = "Back to webpage",
+                        circleSizeDp = 46,
+                        iconSizeDp = 22,
+                        focusScale = focusScale,
+                        onClick = onExitToWebPlayer,
+                        onFocused = { focusedChipTip = null },
+                        modifier = Modifier
+                            .focusRequester(backBtnFocus)
+                            .focusProperties { down = playPauseFocus }
+                    )
+
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = uiState.streamTitle.ifBlank { "Hardware 4K Player" },
-                            color = ObsidianColors.TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = uiState.streamTitle.ifBlank { "AnantPlayer" },
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val kindSeg = uiState.streamKindLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-                        val resTag = when {
-                            uiState.videoHeight >= 2160 -> "2160p 4K$kindSeg · Hardware Surface"
-                            uiState.videoHeight > 0 -> "${uiState.videoHeight}p$kindSeg · Hardware Surface"
-                            else -> "Hardware Surface$kindSeg · Press Back to Exit"
+                        val metaParts = buildList {
+                            when {
+                                uiState.videoHeight >= 2160 -> add("2160p 4K")
+                                uiState.videoHeight > 0 -> add("${uiState.videoHeight}p")
+                                uiState.streamKindLabel.isNotBlank() -> add(uiState.streamKindLabel)
+                            }
+                            if (!activeSrvLabel.isNullOrBlank()) add(activeSrvLabel)
+                            if (uiState.playbackSpeed != 1.0f) add(formatSpeedLabel(uiState.playbackSpeed))
+                            if (uiState.selectedSubtitleId != "off") add("CC: $selectedSubtitleLabel")
                         }
-                        Text(
-                            text = resTag,
-                            color = ObsidianColors.Accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        if (metaParts.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = metaParts.joinToString("  \u00B7  "),
+                                color = Color(0xCCFFFFFF),
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
+                }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (webOptions.hasPrevEpisode) {
-                            PlayerPillButton(
-                                icon = ObsidianIcons.Back,
-                                label = webOptions.prevLabel,
-                                highlighted = false,
-                                focusScale = focusScale,
-                                onClick = {
-                                    onSelectEpisode("prev")
-                                    interactionTick++
-                                },
-                                modifier = Modifier.focusProperties { down = seekBarFocus }
-                            )
+                // Dead-Center Transport Cluster: -10s (52dp) · Play/Pause (68dp) · +10s (52dp)
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    AnantCircleButton(
+                        icon = ObsidianIcons.Rewind10,
+                        contentDescription = "Rewind 10s",
+                        circleSizeDp = 52,
+                        iconSizeDp = 26,
+                        focusScale = focusScale,
+                        onClick = {
+                            onSeekBy(-SEEK_STEP_MS)
+                            interactionTick++
+                        },
+                        onFocused = { focusedChipTip = null },
+                        modifier = Modifier.focusProperties {
+                            up = backBtnFocus
+                            down = seekBarFocus
                         }
-                        if (webOptions.hasNextEpisode) {
-                            PlayerPillButton(
-                                icon = ObsidianIcons.Forward,
-                                label = webOptions.nextLabel,
-                                highlighted = false,
-                                focusScale = focusScale,
-                                onClick = {
-                                    onSelectEpisode("next")
-                                    interactionTick++
-                                },
-                                modifier = Modifier.focusProperties { down = seekBarFocus }
-                            )
+                    )
+
+                    AnantCircleButton(
+                        icon = if (uiState.isPlaying) ObsidianIcons.Pause else ObsidianIcons.Play,
+                        contentDescription = if (uiState.isPlaying) "Pause" else "Play",
+                        circleSizeDp = 68,
+                        iconSizeDp = 32,
+                        focusScale = focusScale,
+                        onClick = {
+                            onTogglePlayPause()
+                            interactionTick++
+                        },
+                        onFocused = { focusedChipTip = null },
+                        modifier = Modifier
+                            .focusRequester(playPauseFocus)
+                            .focusProperties {
+                                up = backBtnFocus
+                                down = seekBarFocus
+                            }
+                    )
+
+                    AnantCircleButton(
+                        icon = ObsidianIcons.Forward10,
+                        contentDescription = "Forward 10s",
+                        circleSizeDp = 52,
+                        iconSizeDp = 26,
+                        focusScale = focusScale,
+                        onClick = {
+                            onSeekBy(SEEK_STEP_MS)
+                            interactionTick++
+                        },
+                        onFocused = { focusedChipTip = null },
+                        modifier = Modifier.focusProperties {
+                            up = backBtnFocus
+                            down = seekBarFocus
                         }
-                        PlayerPillButton(
-                            icon = ObsidianIcons.Back,
-                            label = "Web Player",
-                            highlighted = false,
-                            focusScale = focusScale,
-                            onClick = onExitToWebPlayer,
-                            modifier = Modifier
-                                .focusRequester(webPlayerBtnFocus)
-                                .focusProperties { down = seekBarFocus }
-                        )
-                    }
+                    )
+                }
+
+                // Bottom Bar: Seekbar with #FF3B5C track/thumb + Bottom-Right Chip Row + Focused Tooltip
+                val duration = uiState.durationMs.coerceAtLeast(0L)
+                val progressFraction = if (duration > 0L) {
+                    (uiState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val bufferedFraction = if (duration > 0L) {
+                    (uiState.bufferedPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
                 }
 
                 Column(
@@ -464,536 +586,625 @@ fun NativeVideoPlayerOverlay(
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))
+                                listOf(Color.Transparent, Color(0xCC000000))
                             )
                         )
-                        .padding(horizontal = 28.dp, vertical = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(start = 20.dp, top = 28.dp, end = 20.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val duration = uiState.durationMs.coerceAtLeast(0L)
-                    val progressFraction = if (duration > 0L) {
-                        (uiState.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    val bufferedFraction = if (duration > 0L) {
-                        (uiState.bufferedPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            onClick = onTogglePlayPause,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(20.dp)
-                                .focusRequester(seekBarFocus)
-                                .focusProperties {
-                                    up = webPlayerBtnFocus
-                                    down = playPauseFocus
-                                }
-                                .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown) {
-                                        when (ev.key) {
-                                            Key.DirectionLeft -> {
-                                                onSeekBy(-SEEK_STEP_MS)
-                                                interactionTick++
-                                                return@onPreviewKeyEvent true
-                                            }
-
-                                            Key.DirectionRight -> {
-                                                onSeekBy(SEEK_STEP_MS)
-                                                interactionTick++
-                                                return@onPreviewKeyEvent true
-                                            }
-
-                                            else -> Unit
-                                        }
-                                    }
-                                    false
-                                },
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
-                            colors = obsidianSurfaceColors(
-                                containerColor = Color.Transparent,
-                                focusedContainerColor = Color.White.copy(alpha = 0.08f)
-                            ),
-                            border = obsidianSurfaceBorder(
-                                focusedColor = ObsidianColors.FocusRing,
-                                defaultColor = Color.Transparent,
-                                radiusDp = 10
-                            )
-                        ) {
+                    // Tooltip badge right above the bottom-right icon chips (AnantPlay style)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(30.dp),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        if (!focusedChipTip.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 6.dp),
-                                contentAlignment = Alignment.CenterStart
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AnantTooltipBg)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color.White.copy(alpha = 0.22f))
-                                ) {
-                                    if (bufferedFraction > 0f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .fillMaxWidth(bufferedFraction)
-                                                .background(Color.White.copy(alpha = 0.30f))
-                                        )
-                                    }
-                                    if (progressFraction > 0f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxHeight()
-                                                .fillMaxWidth(progressFraction)
-                                                .background(ObsidianColors.AccentStrong)
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = focusedChipTip ?: "",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = formatTimeMs(uiState.positionMs),
-                                color = ObsidianColors.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = if (duration > 0L) formatTimeMs(duration) else "LIVE",
-                                color = ObsidianColors.TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
                         }
                     }
 
+                    // AnantPlay Seekbar Row: 0:14 -----(●)--------------- 10:34
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        PlayerIconButton(
-                            icon = if (uiState.isPlaying) ObsidianIcons.Pause else ObsidianIcons.Play,
-                            contentDescription = if (uiState.isPlaying) "Pause" else "Play",
-                            focusScale = focusScale,
-                            onClick = {
+                        Text(
+                            text = formatTimeMs(uiState.positionMs),
+                            color = Color.White,
+                            fontSize = 14.sp
+                        )
+
+                        AnantSeekBar(
+                            progressFraction = progressFraction,
+                            bufferedFraction = bufferedFraction,
+                            onTogglePlayPause = {
                                 onTogglePlayPause()
                                 interactionTick++
                             },
+                            onSeekBy = { delta ->
+                                onSeekBy(delta)
+                                interactionTick++
+                            },
+                            onFocused = { focusedChipTip = null },
                             modifier = Modifier
-                                .focusRequester(playPauseFocus)
-                                .focusProperties { up = seekBarFocus }
+                                .weight(1f)
+                                .focusRequester(seekBarFocus)
+                                .focusProperties {
+                                    up = playPauseFocus
+                                    down = qualityChipFocus
+                                }
                         )
 
-                        PlayerIconButton(
-                            icon = ObsidianIcons.Rewind10,
-                            contentDescription = "Rewind 10s",
-                            focusScale = focusScale,
-                            onClick = {
-                                onSeekBy(-SEEK_STEP_MS)
-                                interactionTick++
-                            },
-                            modifier = Modifier.focusProperties { up = seekBarFocus }
+                        Text(
+                            text = if (duration > 0L) formatTimeMs(duration) else "LIVE",
+                            color = Color.White,
+                            fontSize = 14.sp
                         )
+                    }
 
-                        PlayerIconButton(
-                            icon = ObsidianIcons.Forward10,
-                            contentDescription = "Forward 10s",
-                            focusScale = focusScale,
-                            onClick = {
-                                onSeekBy(SEEK_STEP_MS)
-                                interactionTick++
-                            },
-                            modifier = Modifier.focusProperties { up = seekBarFocus }
-                        )
-
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        if (webOptions.servers.size >= 2) {
-                            val activeSrvLabel = webOptions.servers.firstOrNull { it.isActive }?.label
-                            PlayerPillButton(
-                                icon = ObsidianIcons.ArrowRight,
-                                label = if (!activeSrvLabel.isNullOrBlank()) {
-                                    "Server: $activeSrvLabel"
-                                } else {
-                                    "Servers (${webOptions.servers.size})"
-                                },
-                                highlighted = activeDrawer == PlayerDrawer.SERVERS,
-                                focusScale = focusScale,
-                                onClick = {
-                                    activeDrawer = if (activeDrawer == PlayerDrawer.SERVERS) {
-                                        PlayerDrawer.NONE
-                                    } else {
-                                        PlayerDrawer.SERVERS
-                                    }
-                                    interactionTick++
-                                },
-                                modifier = Modifier.focusProperties { up = seekBarFocus }
-                            )
-                        }
-
-                        if (uiState.qualityChoices.size > 1) {
-                            val selectedQualityLabel = uiState.qualityChoices
-                                .firstOrNull { it.id == uiState.selectedQualityId }
-                                ?.label
-                                ?.substringBefore(" ·")
-                                ?: "Auto"
-                            PlayerPillButton(
-                                icon = ObsidianIcons.Tune,
-                                label = if (selectedQualityLabel == "Auto" && uiState.videoHeight > 0) {
-                                    "Auto (${uiState.videoHeight}p)"
-                                } else {
-                                    selectedQualityLabel
-                                },
-                                highlighted = activeDrawer == PlayerDrawer.QUALITY,
-                                focusScale = focusScale,
-                                onClick = {
-                                    activeDrawer = if (activeDrawer == PlayerDrawer.QUALITY) {
-                                        PlayerDrawer.NONE
-                                    } else {
-                                        PlayerDrawer.QUALITY
-                                    }
-                                    interactionTick++
-                                },
-                                modifier = Modifier.focusProperties { up = seekBarFocus }
-                            )
-                        }
-
-                        if (uiState.audioChoices.size > 1) {
-                            PlayerPillButton(
-                                icon = ObsidianIcons.MusicNote,
-                                label = "Audio",
-                                highlighted = activeDrawer == PlayerDrawer.AUDIO,
-                                focusScale = focusScale,
-                                onClick = {
-                                    activeDrawer = if (activeDrawer == PlayerDrawer.AUDIO) {
-                                        PlayerDrawer.NONE
-                                    } else {
-                                        PlayerDrawer.AUDIO
-                                    }
-                                    interactionTick++
-                                },
-                                modifier = Modifier.focusProperties { up = seekBarFocus }
-                            )
-                        }
-
-                        if (uiState.subtitleChoices.size > 1) {
-                            val availSubs = uiState.subtitleChoices.size - 1
-                            val ccLabel = when {
-                                uiState.selectedSubtitleId != "off" -> "CC On"
-                                else -> "CC ($availSubs)"
+                    // Bottom-Right AnantPlay Chip Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (webOptions.hasPrevEpisode) {
+                                AnantChipIconButton(
+                                    icon = ObsidianIcons.SkipPrev,
+                                    contentDescription = webOptions.prevLabel,
+                                    active = false,
+                                    focusScale = focusScale,
+                                    onFocused = { focusedChipTip = webOptions.prevLabel },
+                                    onClick = {
+                                        onSelectEpisode("prev")
+                                        interactionTick++
+                                    },
+                                    modifier = Modifier.focusProperties { up = seekBarFocus }
+                                )
                             }
-                            PlayerPillButton(
-                                icon = ObsidianIcons.Captions,
-                                label = ccLabel,
-                                highlighted = activeDrawer == PlayerDrawer.SUBTITLES || uiState.selectedSubtitleId != "off",
+
+                            if (webOptions.hasNextEpisode) {
+                                AnantChipIconButton(
+                                    icon = ObsidianIcons.SkipNext,
+                                    contentDescription = webOptions.nextLabel,
+                                    active = false,
+                                    focusScale = focusScale,
+                                    onFocused = { focusedChipTip = webOptions.nextLabel },
+                                    onClick = {
+                                        onSelectEpisode("next")
+                                        interactionTick++
+                                    },
+                                    modifier = Modifier.focusProperties { up = seekBarFocus }
+                                )
+                            }
+
+                            if (webOptions.servers.size >= 2) {
+                                AnantChipIconButton(
+                                    icon = ObsidianIcons.Servers,
+                                    contentDescription = "Servers",
+                                    active = false,
+                                    focusScale = focusScale,
+                                    onFocused = {
+                                        focusedChipTip = if (!activeSrvLabel.isNullOrBlank()) {
+                                            "Servers  \u00B7  $activeSrvLabel"
+                                        } else {
+                                            "Servers (${webOptions.servers.size})"
+                                        }
+                                    },
+                                    onClick = {
+                                        activeDrawer = PlayerDrawer.SERVERS
+                                        interactionTick++
+                                    },
+                                    modifier = Modifier.focusProperties { up = seekBarFocus }
+                                )
+                            }
+
+                            // HD Quality chip — always present in AnantPlay bar
+                            AnantChipIconButton(
+                                icon = ObsidianIcons.HdBadge,
+                                contentDescription = "Quality",
+                                active = uiState.selectedQualityId != "auto",
                                 focusScale = focusScale,
+                                onFocused = { focusedChipTip = "Quality  \u00B7  $qualityTipValue" },
                                 onClick = {
-                                    activeDrawer = if (activeDrawer == PlayerDrawer.SUBTITLES) {
-                                        PlayerDrawer.NONE
-                                    } else {
-                                        PlayerDrawer.SUBTITLES
-                                    }
+                                    activeDrawer = PlayerDrawer.QUALITY
+                                    interactionTick++
+                                },
+                                modifier = Modifier
+                                    .focusRequester(qualityChipFocus)
+                                    .focusProperties { up = seekBarFocus }
+                            )
+
+                            if (uiState.audioChoices.size > 1) {
+                                val selectedAudioLabel = uiState.audioChoices
+                                    .firstOrNull { it.id == uiState.selectedAudioId }
+                                    ?.label
+                                    ?: "Default"
+                                AnantChipIconButton(
+                                    icon = ObsidianIcons.MusicNote,
+                                    contentDescription = "Audio",
+                                    active = false,
+                                    focusScale = focusScale,
+                                    onFocused = { focusedChipTip = "Audio  \u00B7  $selectedAudioLabel" },
+                                    onClick = {
+                                        activeDrawer = PlayerDrawer.AUDIO
+                                        interactionTick++
+                                    },
+                                    modifier = Modifier.focusProperties { up = seekBarFocus }
+                                )
+                            }
+
+                            // Subtitles / CC chip — always present in AnantPlay bar
+                            AnantChipIconButton(
+                                icon = ObsidianIcons.Captions,
+                                contentDescription = "Subtitles",
+                                active = uiState.selectedSubtitleId != "off",
+                                focusScale = focusScale,
+                                onFocused = { focusedChipTip = "Subtitles  \u00B7  $selectedSubtitleLabel" },
+                                onClick = {
+                                    activeDrawer = PlayerDrawer.SUBTITLES
+                                    interactionTick++
+                                },
+                                modifier = Modifier.focusProperties { up = seekBarFocus }
+                            )
+
+                            // More / Settings chip (Speed, Zoom Fit/Fill/Stretch, Sound, Web Player) — always present
+                            AnantChipIconButton(
+                                icon = ObsidianIcons.Tune,
+                                contentDescription = "Settings",
+                                active = uiState.playbackSpeed != 1.0f || uiState.isMuted,
+                                focusScale = focusScale,
+                                onFocused = { focusedChipTip = "Settings" },
+                                onClick = {
+                                    activeDrawer = PlayerDrawer.SETTINGS
                                     interactionTick++
                                 },
                                 modifier = Modifier.focusProperties { up = seekBarFocus }
                             )
                         }
-
-                        PlayerPillButton(
-                            icon = null,
-                            label = formatSpeedLabel(uiState.playbackSpeed),
-                            highlighted = uiState.playbackSpeed != 1.0f,
-                            focusScale = focusScale,
-                            onClick = {
-                                onCycleSpeed()
-                                interactionTick++
-                            },
-                            modifier = Modifier.focusProperties { up = seekBarFocus }
-                        )
-
-                        PlayerPillButton(
-                            icon = ObsidianIcons.AspectRatio,
-                            label = uiState.aspectMode.label,
-                            highlighted = false,
-                            focusScale = focusScale,
-                            onClick = {
-                                onCycleAspectRatio()
-                                interactionTick++
-                            },
-                            modifier = Modifier.focusProperties { up = seekBarFocus }
-                        )
-
-                        PlayerIconButton(
-                            icon = if (uiState.isMuted) ObsidianIcons.VolumeOff else ObsidianIcons.VolumeOn,
-                            contentDescription = if (uiState.isMuted) "Unmute" else "Mute",
-                            tint = if (uiState.isMuted) ObsidianColors.WarningAmber else ObsidianColors.TextPrimary,
-                            focusScale = focusScale,
-                            onClick = {
-                                onToggleMute()
-                                interactionTick++
-                            },
-                            modifier = Modifier.focusProperties { up = seekBarFocus }
-                        )
                     }
                 }
             }
         }
 
+        // AnantPlay Full-Height Right-Edge Sheet Drawer (#FA16131C, 340dp)
         if (activeDrawer != PlayerDrawer.NONE) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 28.dp)
-                    .widthIn(min = 260.dp, max = 350.dp)
-                    .heightIn(max = 400.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ObsidianColors.Surface.copy(alpha = 0.96f))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .fillMaxSize()
+                    .background(Color(0x4D000000))
             ) {
-                when (activeDrawer) {
-                    PlayerDrawer.SERVERS -> {
-                        Text(
-                            text = "Page Servers",
-                            color = ObsidianColors.Accent,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            itemsIndexed(webOptions.servers, key = { idx, s -> "psrv_${idx}_${s.id}" }) { idx, srv ->
-                                DrawerOptionRow(
-                                    label = srv.label,
-                                    selected = srv.isActive,
-                                    focusScale = focusScale,
-                                    onClick = {
-                                        activeDrawer = PlayerDrawer.NONE
-                                        onSelectWebServer(srv)
-                                    },
-                                    modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(340.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                        .background(AnantSheetBg)
+                        .padding(top = 20.dp, bottom = 14.dp, start = 8.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    when (activeDrawer) {
+                        PlayerDrawer.SERVERS -> {
+                            SheetHeader("Servers")
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                itemsIndexed(webOptions.servers, key = { idx, s -> "psrv_${idx}_${s.id}" }) { idx, srv ->
+                                    AnantSheetRow(
+                                        label = srv.label,
+                                        selected = srv.isActive,
+                                        focusScale = focusScale,
+                                        onClick = {
+                                            hideBackToVideoAfterPick()
+                                            onSelectWebServer(srv)
+                                        },
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier
+                                    )
+                                }
+                            }
+                        }
+
+                        PlayerDrawer.QUALITY -> {
+                            SheetHeader("Quality")
+                            val displayQualities = if (uiState.qualityChoices.size <= 1 && uiState.videoHeight > 0) {
+                                val resStr = if (uiState.videoHeight >= 2160) "2160p 4K" else "${uiState.videoHeight}p"
+                                listOf(TrackChoice("auto", "Auto ($resStr)", -1, -1))
+                            } else {
+                                uiState.qualityChoices
+                            }
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                itemsIndexed(displayQualities, key = { _, c -> c.id }) { idx, choice ->
+                                    AnantSheetRow(
+                                        label = choice.label,
+                                        selected = choice.id == uiState.selectedQualityId,
+                                        focusScale = focusScale,
+                                        onClick = {
+                                            onSelectQuality(choice.id)
+                                            hideBackToVideoAfterPick()
+                                        },
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier
+                                    )
+                                }
+                            }
+                            if (displayQualities.size <= 1) {
+                                Text(
+                                    text = "Single resolution provided by this stream.",
+                                    color = AnantMuted,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
                             }
                         }
-                    }
 
-                    PlayerDrawer.SUBTITLES -> {
-                        Text(
-                            text = "Subtitles / Closed Captions",
-                            color = ObsidianColors.Accent,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        DrawerOptionRow(
-                            label = "Caption Size: ${uiState.subtitleSize.label}",
-                            selected = false,
-                            focusScale = focusScale,
-                            onClick = {
-                                onCycleSubtitleSize()
-                                interactionTick++
-                            },
-                            modifier = Modifier.focusRequester(drawerFirstFocus)
-                        )
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            itemsIndexed(uiState.subtitleChoices, key = { _, c -> c.id }) { _, choice ->
-                                DrawerOptionRow(
-                                    label = choice.label,
-                                    selected = choice.id == uiState.selectedSubtitleId,
-                                    focusScale = focusScale,
-                                    onClick = {
-                                        onSelectSubtitle(choice.id)
-                                        activeDrawer = PlayerDrawer.NONE
-                                    }
+                        PlayerDrawer.AUDIO -> {
+                            SheetHeader("Audio")
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                itemsIndexed(uiState.audioChoices, key = { _, c -> c.id }) { idx, choice ->
+                                    AnantSheetRow(
+                                        label = choice.label,
+                                        selected = choice.id == uiState.selectedAudioId,
+                                        focusScale = focusScale,
+                                        onClick = {
+                                            onSelectAudio(choice.id)
+                                            hideBackToVideoAfterPick()
+                                        },
+                                        modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier
+                                    )
+                                }
+                            }
+                        }
+
+                        PlayerDrawer.SUBTITLES -> {
+                            SheetHeader("Subtitles")
+                            AnantSheetRow(
+                                label = "Caption Size",
+                                value = uiState.subtitleSize.label,
+                                selected = false,
+                                focusScale = focusScale,
+                                onClick = {
+                                    onCycleSubtitleSize()
+                                    interactionTick++
+                                },
+                                modifier = Modifier.focusRequester(drawerFirstFocus)
+                            )
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                itemsIndexed(uiState.subtitleChoices, key = { _, c -> c.id }) { _, choice ->
+                                    AnantSheetRow(
+                                        label = choice.label,
+                                        selected = choice.id == uiState.selectedSubtitleId,
+                                        focusScale = focusScale,
+                                        onClick = {
+                                            onSelectSubtitle(choice.id)
+                                            hideBackToVideoAfterPick()
+                                        }
+                                    )
+                                }
+                            }
+                            if (uiState.subtitleChoices.size <= 1) {
+                                Text(
+                                    text = "No subtitle tracks detected for this video.",
+                                    color = AnantMuted,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                                 )
                             }
                         }
-                    }
 
-                    PlayerDrawer.QUALITY,
-                    PlayerDrawer.AUDIO -> {
-                        val (drawerTitle, choices, selectedId, onPick) = if (activeDrawer == PlayerDrawer.QUALITY) {
-                            TrackDrawerSpec(
-                                title = "Video Quality",
-                                choices = uiState.qualityChoices,
-                                selectedId = uiState.selectedQualityId,
-                                onPick = { id ->
-                                    onSelectQuality(id)
-                                    activeDrawer = PlayerDrawer.NONE
+                        PlayerDrawer.SETTINGS -> {
+                            SheetHeader("Player Settings")
+                            AnantSheetRow(
+                                label = "Speed",
+                                value = formatSpeedLabel(uiState.playbackSpeed),
+                                selected = uiState.playbackSpeed != 1.0f,
+                                focusScale = focusScale,
+                                onClick = {
+                                    onCycleSpeed()
+                                    interactionTick++
+                                },
+                                modifier = Modifier.focusRequester(drawerFirstFocus)
+                            )
+                            AnantSheetRow(
+                                label = "Zoom",
+                                value = uiState.aspectMode.label,
+                                selected = uiState.aspectMode.label != "Fit",
+                                focusScale = focusScale,
+                                onClick = {
+                                    onCycleAspectRatio()
+                                    interactionTick++
                                 }
                             )
-                        } else {
-                            TrackDrawerSpec(
-                                title = "Audio Track",
-                                choices = uiState.audioChoices,
-                                selectedId = uiState.selectedAudioId.orEmpty(),
-                                onPick = { id ->
-                                    onSelectAudio(id)
+                            AnantSheetRow(
+                                label = "Sound",
+                                value = if (uiState.isMuted) "Muted" else "On",
+                                selected = uiState.isMuted,
+                                focusScale = focusScale,
+                                onClick = {
+                                    onToggleMute()
+                                    interactionTick++
+                                }
+                            )
+                            AnantSheetRow(
+                                label = "Open in Web Player",
+                                selected = false,
+                                focusScale = focusScale,
+                                onClick = {
                                     activeDrawer = PlayerDrawer.NONE
+                                    onExitToWebPlayer()
                                 }
                             )
                         }
-                        Text(
-                            text = drawerTitle,
-                            color = ObsidianColors.Accent,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            itemsIndexed(choices, key = { _, c -> c.id }) { idx, choice ->
-                                DrawerOptionRow(
-                                    label = choice.label,
-                                    selected = choice.id == selectedId,
-                                    focusScale = focusScale,
-                                    onClick = { onPick(choice.id) },
-                                    modifier = if (idx == 0) Modifier.focusRequester(drawerFirstFocus) else Modifier
-                                )
-                            }
-                        }
-                    }
 
-                    PlayerDrawer.NONE -> Unit
+                        PlayerDrawer.NONE -> Unit
+                    }
                 }
             }
         }
     }
 }
 
-private data class TrackDrawerSpec(
-    val title: String,
-    val choices: List<TrackChoice>,
-    val selectedId: String,
-    val onPick: (String) -> Unit
-)
+@Composable
+private fun SheetHeader(title: String) {
+    Text(
+        text = title,
+        color = AnantMuted,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+    )
+}
 
 @Composable
-private fun DrawerOptionRow(
+private fun AnantSheetRow(
     label: String,
     selected: Boolean,
     focusScale: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    value: String? = null
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
-            containerColor = if (selected) ObsidianColors.Accent.copy(alpha = 0.18f) else ObsidianColors.SurfaceElevated,
-            focusedContainerColor = ObsidianColors.SurfaceFocused
+            containerColor = Color.Transparent,
+            focusedContainerColor = AnantRowFocusFill
         ),
         border = obsidianSurfaceBorder(
-            focusedColor = ObsidianColors.FocusRing,
-            defaultColor = if (selected) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
+            focusedColor = Color.White,
+            defaultColor = Color.Transparent,
             radiusDp = 10
         )
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = label,
-                color = if (selected) ObsidianColors.Accent else ObsidianColors.TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) AnantAccent else Color.White,
+                fontSize = 15.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            if (!value.isNullOrBlank()) {
+                Text(
+                    text = value,
+                    color = AnantMuted,
+                    fontSize = 14.sp,
+                    modifier = Modifier.padding(start = 10.dp)
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = ObsidianIcons.Check,
+                    contentDescription = "Selected",
+                    tint = AnantAccent,
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .size(18.dp)
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun PlayerIconButton(
+private fun AnantCircleButton(
     icon: ImageVector,
     contentDescription: String,
+    circleSizeDp: Int,
+    iconSizeDp: Int,
     focusScale: Float,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color = ObsidianColors.TextPrimary
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(40.dp),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        modifier = modifier
+            .size(circleSizeDp.dp)
+            .onFocusChanged { if (it.hasFocus) onFocused() },
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
-            containerColor = ObsidianColors.SurfaceElevated.copy(alpha = 0.88f),
-            focusedContainerColor = ObsidianColors.SurfaceFocused
+            containerColor = AnantCircleBg,
+            focusedContainerColor = AnantFocusFill
         ),
-        border = obsidianSurfaceBorder(radiusDp = 10)
+        border = obsidianSurfaceBorder(
+            focusedColor = Color.White,
+            defaultColor = Color.Transparent,
+            radiusDp = 50
+        )
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(18.dp)
+                tint = Color.White,
+                modifier = Modifier.size(iconSizeDp.dp)
             )
         }
     }
 }
 
 @Composable
-private fun PlayerPillButton(
-    icon: ImageVector?,
-    label: String,
-    highlighted: Boolean,
+private fun AnantChipIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
     focusScale: Float,
+    onFocused: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fg = if (highlighted) ObsidianColors.Accent else ObsidianColors.TextPrimary
     Surface(
         onClick = onClick,
-        modifier = modifier.height(40.dp),
-        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        modifier = modifier
+            .size(42.dp)
+            .onFocusChanged { if (it.hasFocus) onFocused() },
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = focusScale),
         colors = obsidianSurfaceColors(
-            containerColor = if (highlighted) ObsidianColors.Accent.copy(alpha = 0.16f) else ObsidianColors.SurfaceElevated.copy(alpha = 0.88f),
-            focusedContainerColor = ObsidianColors.SurfaceFocused
+            containerColor = Color.Transparent,
+            focusedContainerColor = AnantFocusFill
         ),
         border = obsidianSurfaceBorder(
-            focusedColor = ObsidianColors.FocusRing,
-            defaultColor = if (highlighted) ObsidianColors.Accent else ObsidianColors.BorderSubtle,
+            focusedColor = Color.White,
+            defaultColor = Color.Transparent,
+            radiusDp = 50
+        )
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) AnantAccent else Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AnantSeekBar(
+    progressFraction: Float,
+    bufferedFraction: Float,
+    onTogglePlayPause: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var trackWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+
+    Surface(
+        onClick = onTogglePlayPause,
+        modifier = modifier
+            .height(22.dp)
+            .onFocusChanged { if (it.hasFocus) onFocused() }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) {
+                    when (ev.key) {
+                        Key.DirectionLeft -> {
+                            onSeekBy(-SEEK_STEP_MS)
+                            return@onPreviewKeyEvent true
+                        }
+
+                        Key.DirectionRight -> {
+                            onSeekBy(SEEK_STEP_MS)
+                            return@onPreviewKeyEvent true
+                        }
+
+                        else -> Unit
+                    }
+                }
+                false
+            },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f),
+        colors = obsidianSurfaceColors(
+            containerColor = Color.Transparent,
+            focusedContainerColor = Color(0x18FFFFFF)
+        ),
+        border = obsidianSurfaceBorder(
+            focusedColor = Color.White,
+            defaultColor = Color.Transparent,
             radiusDp = 10
         )
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .fillMaxSize()
+                .padding(horizontal = 8.dp)
+                .onSizeChanged { trackWidthPx = it.width },
+            contentAlignment = Alignment.CenterStart
         ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = fg,
-                    modifier = Modifier.size(15.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0x4DFFFFFF))
+            ) {
+                if (bufferedFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(bufferedFraction)
+                            .background(Color(0x55FFFFFF))
+                    )
+                }
+                if (progressFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progressFraction)
+                            .background(AnantAccent)
+                    )
+                }
+            }
+            if (trackWidthPx > 0) {
+                val thumbSizePx = with(density) { 12.dp.toPx() }
+                val thumbX = ((trackWidthPx - thumbSizePx) * progressFraction)
+                    .roundToInt()
+                    .coerceIn(0, (trackWidthPx - thumbSizePx.roundToInt()).coerceAtLeast(0))
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(thumbX, 0) }
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(AnantAccent)
                 )
             }
-            Text(
-                text = label,
-                color = fg,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
         }
     }
 }
@@ -1006,13 +1217,13 @@ private fun formatTimeMs(ms: Long): String {
     return if (hours > 0L) {
         String.format(Locale.US, "%d:%02d:%02d", hours, mins, secs)
     } else {
-        String.format(Locale.US, "%02d:%02d", mins, secs)
+        String.format(Locale.US, "%d:%02d", mins, secs)
     }
 }
 
 private fun formatSpeedLabel(speed: Float): String {
     return if (speed == 1.0f || speed == 2.0f) {
-        "${speed.toInt()}.0x"
+        "${speed.toInt()}x"
     } else {
         String.format(Locale.US, "%.2gx", speed)
     }

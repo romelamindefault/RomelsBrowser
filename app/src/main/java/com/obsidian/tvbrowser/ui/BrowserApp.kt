@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +69,6 @@ import com.obsidian.tvbrowser.player.NativeVideoPlayerController
 import com.obsidian.tvbrowser.player.StreamUrlClassifier
 import com.obsidian.tvbrowser.player.WebPageMediaOptions
 import com.obsidian.tvbrowser.player.WebServerOption
-import com.obsidian.tvbrowser.player.YouTubeStreamExtractor
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
@@ -106,6 +106,7 @@ class BrowserController {
     var showQrModal by mutableStateOf(false)
     var editingFavorite by mutableStateOf<Favorite?>(null)
     var isVideoFullscreen by mutableStateOf(false)
+    var isYouTubeTvMode by mutableStateOf(false)
     var activeNativeStream by mutableStateOf<DetectedStream?>(null)
     var lastDetectedStream by mutableStateOf<DetectedStream?>(null)
     var detectedSubtitles by mutableStateOf<List<ExternalSubtitleTrack>>(emptyList())
@@ -199,7 +200,9 @@ fun BrowserApp(
     var rootHasFocus by remember { mutableStateOf(false) }
     var lastBasePageUrl by remember { mutableStateOf("") }
     var serverSwitchTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    var pendingAutoOpenJob by remember { mutableStateOf<Job?>(null) }
     var pendingSwitchStartPosMs by remember { mutableStateOf(0L) }
+    var shownYouTubeHint by remember { mutableStateOf(false) }
     var floatingPillBounds by remember { mutableStateOf<RectF?>(null) }
     var fullscreenPillVisible by remember { mutableStateOf(true) }
     var fullscreenPillActivityTick by remember { mutableIntStateOf(0) }
@@ -219,6 +222,8 @@ fun BrowserApp(
 
     fun openNativePlayer(stream: DetectedStream, startPositionMs: Long = 0L) {
         val host = controller.nativePlayerHost ?: return
+        pendingAutoOpenJob?.cancel()
+        pendingAutoOpenJob = null
         val tabTitle = controller.tabManager?.getActiveTabState()?.title?.takeIf {
             it.isNotBlank() && it != "New Tab"
         }.orEmpty()
@@ -304,11 +309,28 @@ fun BrowserApp(
             openNativePlayer(enriched, startPositionMs = resumeMs)
         } else if (latestNativePlayerEnabled &&
             !controller.isHomeScreen &&
+            !controller.isYouTubeTvMode &&
             !controller.isNativePlayerActive &&
             !controller.hasAnyModalOpen &&
             key !in controller.dismissedStreamKeys
         ) {
-            openNativePlayer(controller.lastDetectedStream ?: enriched)
+            // AnantPlay-style 700ms debounced hand-off: let webpage master.m3u8, subtitles & servers finish settling
+            controller.tabManager?.scanActivePageControls()
+            pendingAutoOpenJob?.cancel()
+            pendingAutoOpenJob = scope.launch {
+                delay(700L)
+                val target = controller.lastDetectedStream ?: enriched
+                val targetKey = streamDismissKey(target)
+                if (latestNativePlayerEnabled &&
+                    !controller.isHomeScreen &&
+                    !controller.isYouTubeTvMode &&
+                    !controller.isNativePlayerActive &&
+                    !controller.hasAnyModalOpen &&
+                    targetKey !in controller.dismissedStreamKeys
+                ) {
+                    openNativePlayer(target)
+                }
+            }
         }
     }
 
@@ -390,6 +412,7 @@ fun BrowserApp(
     val canGoForward = activeTab?.canGoForward == true
     val isLoading = activeTab?.isLoading == true
     val loadProgress = activeTab?.progress ?: 100
+    controller.isYouTubeTvMode = activeTab?.isYouTubeTv == true
 
     var isUpdatingLists by remember { mutableStateOf(false) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -529,6 +552,8 @@ fun BrowserApp(
     }
 
     fun clearPageMediaState() {
+        pendingAutoOpenJob?.cancel()
+        pendingAutoOpenJob = null
         cancelServerSwitchTimeout()
         controller.lastDetectedStream = null
         controller.detectedSubtitles = emptyList()
@@ -562,7 +587,7 @@ fun BrowserApp(
         controller.cursorLayout?.attachWebView(wv)
     }
 
-    LaunchedEffect(currentUrl, controller.isHomeScreen) {
+    LaunchedEffect(currentUrl) {
         val baseUrl = currentUrl.substringBefore('#')
         if (baseUrl != lastBasePageUrl) {
             lastBasePageUrl = baseUrl
@@ -570,27 +595,16 @@ fun BrowserApp(
                 clearPageMediaState()
             }
         }
-        val ytId = YouTubeStreamExtractor.extractVideoId(currentUrl)
-        if (ytId != null && !controller.isHomeScreen) {
-            val result = withContext(Dispatchers.IO) {
-                YouTubeStreamExtractor.extract(ytId, currentUrl)
-            }
-            if (result != null &&
-                !controller.isHomeScreen &&
-                YouTubeStreamExtractor.extractVideoId(currentUrl) == ytId
-            ) {
-                controller.detectedSubtitles = result.subtitles
-                controller.detectedQualitySources = result.qualitySources
-                controller.lastDetectedStream = result.primaryStream
-                val dismissKey = streamDismissKey(result.primaryStream)
-                if (latestNativePlayerEnabled &&
-                    !controller.isNativePlayerActive &&
-                    !controller.hasAnyModalOpen &&
-                    dismissKey !in controller.dismissedStreamKeys
-                ) {
-                    openNativePlayer(result.primaryStream)
-                }
-            }
+    }
+
+    LaunchedEffect(controller.isYouTubeTvMode, controller.isHomeScreen) {
+        if (controller.isYouTubeTvMode && !controller.isHomeScreen && !shownYouTubeHint) {
+            shownYouTubeHint = true
+            Toast.makeText(
+                context,
+                "YouTube TV Mode · Remote D-Pad active · Hold Back or Menu for Browser Bar",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -626,12 +640,13 @@ fun BrowserApp(
 
     LaunchedEffect(
         allowWebFocus,
+        controller.isYouTubeTvMode,
         controller.isHomeScreen,
         controller.isVideoFullscreen,
         controller.isNativePlayerActive
     ) {
         controller.cursorLayout?.let { cl ->
-            cl.setCursorEnabled(allowWebFocus)
+            cl.setCursorEnabled(allowWebFocus && !controller.isYouTubeTvMode)
             syncCursorLayoutFocus(
                 cl = cl,
                 allowWebFocus = allowWebFocus,

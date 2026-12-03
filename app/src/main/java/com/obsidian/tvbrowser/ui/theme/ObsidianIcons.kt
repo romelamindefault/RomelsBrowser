@@ -584,6 +584,130 @@ object ObsidianIcons {
         }
     }
 
+    val ArrowLeft: ImageVector by lazy {
+        strokeIcon("ArrowLeft") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(19f, 12f)
+                horizontalLineTo(5f)
+                moveTo(11f, 6f)
+                lineTo(5f, 12f)
+                lineTo(11f, 18f)
+            }
+        }
+    }
+
+    val HdBadge: ImageVector by lazy {
+        strokeIcon("HdBadge") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(3f, 5f)
+                horizontalLineTo(21f)
+                verticalLineTo(19f)
+                horizontalLineTo(3f)
+                close()
+                // H
+                moveTo(7f, 9f)
+                verticalLineTo(15f)
+                moveTo(11f, 9f)
+                verticalLineTo(15f)
+                moveTo(7f, 12f)
+                horizontalLineTo(11f)
+                // D
+                moveTo(14f, 9f)
+                verticalLineTo(15f)
+                horizontalLineTo(16f)
+                curveTo(17.8f, 15f, 17.8f, 9f, 16f, 9f)
+                close()
+            }
+        }
+    }
+
+    val Servers: ImageVector by lazy {
+        strokeIcon("Servers") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4f, 5f)
+                horizontalLineTo(20f)
+                verticalLineTo(9f)
+                horizontalLineTo(4f)
+                close()
+                moveTo(4f, 14f)
+                horizontalLineTo(20f)
+                verticalLineTo(18f)
+                horizontalLineTo(4f)
+                close()
+                moveTo(7.5f, 7f)
+                horizontalLineTo(7.6f)
+                moveTo(7.5f, 16f)
+                horizontalLineTo(7.6f)
+            }
+        }
+    }
+
+    val SkipPrev: ImageVector by lazy {
+        strokeIcon("SkipPrev") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(6f, 6f)
+                verticalLineTo(18f)
+                moveTo(18f, 6f)
+                lineTo(9.5f, 12f)
+                lineTo(18f, 18f)
+                close()
+            }
+        }
+    }
+
+    val SkipNext: ImageVector by lazy {
+        strokeIcon("SkipNext") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(18f, 6f)
+                verticalLineTo(18f)
+                moveTo(6f, 6f)
+                lineTo(14.5f, 12f)
+                lineTo(6f, 18f)
+                close()
+            }
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        strokeIcon("Check") {
+            path(
+                stroke = strokeBrush,
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 12.5f)
+                lineTo(9.5f, 17f)
+                lineTo(19f, 7f)
+            }
+        }
+    }
+
     val Tv: ImageVector by lazy {
         strokeIcon("Tv") {
             path(

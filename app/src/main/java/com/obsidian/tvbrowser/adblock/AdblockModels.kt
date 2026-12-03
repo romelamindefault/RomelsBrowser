@@ -307,6 +307,9 @@ class AdblockSnapshot(
                 lowerUrl.contains("/youtubei/v1/guide") ||
                 lowerUrl.contains("/youtubei/v1/reel") ||
                 lowerUrl.contains("/youtubei/v1/get_watch") ||
+                lowerUrl.contains("/youtubei/v1/config") ||
+                lowerUrl.contains("/api/timedtext") ||
+                lowerUrl.contains("/tv") ||
                 lowerUrl.contains("/manifest/") ||
                 lowerUrl.contains("/embed/")
         }

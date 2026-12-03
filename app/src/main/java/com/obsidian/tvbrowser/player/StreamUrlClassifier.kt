@@ -102,6 +102,10 @@ object StreamUrlClassifier {
 
     private val resolutionExtractRegex = Regex("(?:^|[^0-9])(2160|1440|1080|720|480|360|240)(?:p)?(?:[^0-9]|$)")
 
+    private val carriedUrlRegex = Regex("[?&][^=&]+=(https?(?::|%3A)[^&]+)", RegexOption.IGNORE_CASE)
+    private val directMediaExtRegex = Regex("(?i)\\.(m3u8|mpd|flv|vtt|srt|ass|ssa|ttml|dfxp)$")
+    private val promoBumperRegex = Regex("/(promo|promos|preroll|pre-roll|bumper|bumpers)/", RegexOption.IGNORE_CASE)
+
     private val languageTokenMap = mapOf(
         "en" to ("en" to "English"),
         "eng" to ("en" to "English"),
@@ -174,8 +178,11 @@ object StreamUrlClassifier {
             return null
         }
 
-        val path = (parsed.path ?: "").lowercase(Locale.US)
-        if (ignoredExtensions.any { path.endsWith(it) }) {
+        val effectiveUrl = unwrapProxyUrl(trimmed)
+        val effectiveLower = effectiveUrl.lowercase(Locale.US)
+        val effectiveParsed = runCatching { URI(effectiveUrl) }.getOrNull() ?: parsed
+        val path = (effectiveParsed.path ?: "").lowercase(Locale.US)
+        if (ignoredExtensions.any { path.endsWith(it) } || promoBumperRegex.containsMatchIn(path)) {
             return null
         }
 
@@ -185,10 +192,11 @@ object StreamUrlClassifier {
             ?.lowercase(Locale.US)
             .orEmpty()
 
-        val lowerNoFrag = lower.substringBefore('#')
+        val lowerNoFrag = effectiveLower.substringBefore('#')
         // 1. HLS playlists (.m3u8 on path or embedded inside proxy query URLs, or mpegurl MIME)
         if (path.endsWith(".m3u8") ||
             containsPlaylistMarker(lowerNoFrag, ".m3u8") ||
+            containsPlaylistMarker(lower.substringBefore('#'), ".m3u8") ||
             rawMime.contains("mpegurl")
         ) {
             return ClassificationResult(StreamKind.HLS, "application/x-mpegURL")
@@ -197,6 +205,7 @@ object StreamUrlClassifier {
         // 2. DASH manifests (.mpd on path or inside proxy query URLs, or dash+xml MIME)
         if (path.endsWith(".mpd") ||
             containsPlaylistMarker(lowerNoFrag, ".mpd") ||
+            containsPlaylistMarker(lower.substringBefore('#'), ".mpd") ||
             rawMime.contains("dash+xml")
         ) {
             return ClassificationResult(StreamKind.DASH, "application/dash+xml")
@@ -315,7 +324,10 @@ object StreamUrlClassifier {
             return null
         }
 
-        val path = (parsed.path ?: "").lowercase(Locale.US)
+        val effectiveUrl = unwrapProxyUrl(trimmed)
+        val effectiveParsed = runCatching { URI(effectiveUrl) }.getOrNull() ?: parsed
+        val path = (effectiveParsed.path ?: "").lowercase(Locale.US)
+        val effectiveLower = effectiveUrl.lowercase(Locale.US)
         val rawMime = responseContentType
             ?.substringBefore(';')
             ?.trim()
@@ -323,8 +335,8 @@ object StreamUrlClassifier {
             .orEmpty()
 
         val mime = when {
-            path.endsWith(".vtt") || containsPlaylistMarker(lower, ".vtt") || rawMime == "text/vtt" -> "text/vtt"
-            path.endsWith(".srt") || containsPlaylistMarker(lower, ".srt") || rawMime.contains("subrip") || rawMime == "text/srt" -> "application/x-subrip"
+            path.endsWith(".vtt") || containsPlaylistMarker(effectiveLower, ".vtt") || containsPlaylistMarker(lower, ".vtt") || rawMime == "text/vtt" -> "text/vtt"
+            path.endsWith(".srt") || containsPlaylistMarker(effectiveLower, ".srt") || containsPlaylistMarker(lower, ".srt") || rawMime.contains("subrip") || rawMime == "text/srt" -> "application/x-subrip"
             path.endsWith(".ass") || path.endsWith(".ssa") || rawMime.contains("x-ssa") -> "text/x-ssa"
             path.endsWith(".ttml") || path.endsWith(".dfxp") || rawMime.contains("ttml+xml") -> "application/ttml+xml"
             else -> return null
@@ -376,8 +388,28 @@ object StreamUrlClassifier {
     }
 
     private fun extractNormalizedPath(rawUrl: String): String {
-        val parsedPath = runCatching { URI(rawUrl.trim()).path }.getOrNull()
-        return (parsedPath ?: rawUrl.substringBefore('?').substringBefore('#')).lowercase(Locale.US)
+        val unwrapped = unwrapProxyUrl(rawUrl.trim())
+        val parsedPath = runCatching { URI(unwrapped).path }.getOrNull()
+        return (parsedPath ?: unwrapped.substringBefore('?').substringBefore('#')).lowercase(Locale.US)
+    }
+
+    private fun unwrapProxyUrl(rawUrl: String): String {
+        val plain = rawUrl.substringBefore('?').substringBefore('#')
+        if (!directMediaExtRegex.containsMatchIn(plain)) {
+            val match = carriedUrlRegex.find(rawUrl)
+            if (match != null) {
+                val decoded = runCatching {
+                    java.net.URLDecoder.decode(match.groupValues[1], "UTF-8")
+                }.getOrNull()
+                if (!decoded.isNullOrBlank() &&
+                    (decoded.startsWith("http://", ignoreCase = true) ||
+                        decoded.startsWith("https://", ignoreCase = true))
+                ) {
+                    return decoded
+                }
+            }
+        }
+        return rawUrl
     }
 
     private fun containsPlaylistMarker(lowerUrl: String, ext: String): Boolean {

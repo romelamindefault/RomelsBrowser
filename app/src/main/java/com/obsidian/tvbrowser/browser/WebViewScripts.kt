@@ -436,6 +436,16 @@ object WebViewScripts {
             "}" +
             "var attrCands=document.querySelectorAll('[data-server],[data-server-id],[data-sv]');" +
             "for(var ai=0;ai<attrCands.length;ai++){cands.push(attrCands[ai]);}" +
+            "var looseCands=document.querySelectorAll('button,a,li,[role=\"tab\"],[role=\"button\"],[role=\"option\"]');" +
+            "for(var li=0;li<looseCands.length;li++){" +
+            "var lc=looseCands[li];" +
+            "if(!lc||(lc.closest&&lc.closest('nav,header,footer,aside'))){continue;}" +
+            "var lt=(lc.innerText||lc.textContent||'').replace(/\\s+/g,' ').trim();" +
+            "if(lt.length<2||lt.length>28){continue;}" +
+            "if(/^(server|source|mirror|provider|player|embed)\\b/i.test(lt)||/\\bserver$|^backup\\b/i.test(lt)){" +
+            "if(!/^(servers?|sources?|mirrors?|providers?|quality|audio|subtitles?|captions?|cc|speed|settings)$/i.test(lt)){cands.push(lc);}" +
+            "}" +
+            "}" +
             "var groupParents=[];" +
             "var groupLists=[];" +
             "var seenEls=[];" +
@@ -464,6 +474,11 @@ object WebViewScripts {
             "if(gItems.length<2||gItems.length>16){continue;}" +
             "var deduped=[];" +
             "var seenLabels={};" +
+            "var clsCounts={};" +
+            "for(var ci=0;ci<gItems.length;ci++){" +
+            "var cKey=String(gItems[ci].el.className||'');" +
+            "clsCounts[cKey]=(clsCounts[cKey]||0)+1;" +
+            "}" +
             "for(var di=0;di<gItems.length;di++){" +
             "var it=gItems[di];" +
             "if(seenLabels[it.lower]){continue;}" +
@@ -472,9 +487,19 @@ object WebViewScripts {
             "if(!srvId){srvId=frameTag+'_srv_'+(srvCounter++);it.el.setAttribute('data-obs-srv-id',srvId);}" +
             "var cls=(it.el.className&&typeof it.el.className==='string'?it.el.className:'').toLowerCase();" +
             "var isAct=cls.indexOf('active')>=0||cls.indexOf('selected')>=0||cls.indexOf('current')>=0||it.el.getAttribute('aria-selected')==='true'||it.el.getAttribute('aria-pressed')==='true'||(it.el.tagName==='OPTION'&&!!it.el.selected);" +
-            "deduped.push({id:srvId,label:it.text,isActive:isAct});" +
+            "deduped.push({id:srvId,label:it.text,isActive:isAct,rawCls:String(it.el.className||'')});" +
             "}" +
-            "if(deduped.length>=2){servers=deduped;break;}" +
+            "if(deduped.length>=3){" +
+            "var anyActive=false;var oddIdx=-1;var oddCount=0;" +
+            "for(var ai2=0;ai2<deduped.length;ai2++){" +
+            "if(deduped[ai2].isActive){anyActive=true;}" +
+            "if(clsCounts[deduped[ai2].rawCls]===1){oddIdx=ai2;oddCount++;}" +
+            "}" +
+            "if(!anyActive&&oddCount===1&&oddIdx>=0){deduped[oddIdx].isActive=true;}" +
+            "}" +
+            "var cleanServers=[];" +
+            "for(var si2=0;si2<deduped.length;si2++){cleanServers.push({id:deduped[si2].id,label:deduped[si2].label,isActive:deduped[si2].isActive});}" +
+            "if(cleanServers.length>=2){servers=cleanServers;break;}" +
             "}" +
             "var hasPrev=false;var hasNext=false;var prevLabel='Prev Ep';var nextLabel='Next Ep';" +
             "var epEls=document.querySelectorAll('a,button,[role=\"button\"]');" +
@@ -583,8 +608,16 @@ object WebViewScripts {
             "})();"
     }
 
-    fun buildAnantDocumentStartScript(viewMode: BrowserViewMode): String =
-        buildViewModeScript(viewMode) +
-            YOUTUBE_4K_HINT_SCRIPT +
+    fun buildAnantDocumentStartScript(viewMode: BrowserViewMode): String {
+        val viewModeJs = buildViewModeScript(viewMode)
+        return "(function(){" +
+            "try{" +
+            "var h=(window.location&&window.location.hostname)?window.location.hostname.toLowerCase():'';" +
+            "var isYt=(h==='youtube.com'||h.slice(-12)==='.youtube.com'||h==='youtu.be'||h.slice(-9)==='.youtu.be'||h==='youtube-nocookie.com'||h.slice(-19)==='.youtube-nocookie.com');" +
+            "if(!isYt){$viewModeJs}" +
+            "}catch(e){}" +
+            "})();" +
+            YouTubeTvMode.TIZENTUBE_SCRIPT +
             ANANT_MEDIA_INSPECTOR_SCRIPT
+    }
 }

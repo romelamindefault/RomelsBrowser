@@ -33,7 +33,8 @@ data class BrowserTabState(
     val canGoForward: Boolean = false,
     val isLoading: Boolean = false,
     val progress: Int = 100,
-    val isFullscreen: Boolean = false
+    val isFullscreen: Boolean = false,
+    val isYouTubeTv: Boolean = false
 )
 
 /**
@@ -82,24 +83,31 @@ class WebViewTabManager(
         entries.firstOrNull { it.id == _activeTabId.value }?.state
 
     fun openOrNavigateActiveTab(url: String, viewMode: BrowserViewMode = getViewMode()): WebView {
+        val isYt = YouTubeTvMode.isYouTubeUrl(url)
+        val targetUrl = if (isYt) YouTubeTvMode.toYouTubeTvUrl(url) else url
         val current = entries.firstOrNull { it.id == _activeTabId.value }
         if (current != null) {
-            applySettingsToWebView(current, viewMode)
+            applySettingsToWebView(current, viewMode, isYt)
             activateEntry(current)
             if (current.state.isLoading) {
                 runCatching { current.webView.stopLoading() }
             }
-            current.webView.loadUrl(url)
+            updateTab(current.id) { it.copy(isYouTubeTv = isYt) }
+            current.webView.loadUrl(targetUrl)
             return current.webView
         }
-        return openNewTab(url, viewMode)
+        return openNewTab(targetUrl, viewMode)
     }
 
     fun openNewTab(url: String?, viewMode: BrowserViewMode = getViewMode()): WebView {
+        val isYt = YouTubeTvMode.isYouTubeUrl(url)
+        val targetUrl = if (!url.isNullOrBlank() && isYt) YouTubeTvMode.toYouTubeTvUrl(url) else url
         val entry = createEntry(viewMode)
+        applySettingsToWebView(entry, viewMode, isYt)
+        updateTab(entry.id) { it.copy(isYouTubeTv = isYt) }
         activateEntry(entry)
-        if (!url.isNullOrBlank()) {
-            entry.webView.loadUrl(url)
+        if (!targetUrl.isNullOrBlank()) {
+            entry.webView.loadUrl(targetUrl)
         }
         return entry.webView
     }
@@ -263,7 +271,8 @@ class WebViewTabManager(
                         canGoBack = canBack,
                         canGoForward = canFwd,
                         isLoading = true,
-                        progress = 8
+                        progress = 8,
+                        isYouTubeTv = YouTubeTvMode.isYouTubeUrl(url)
                     )
                 }
             },
@@ -275,7 +284,8 @@ class WebViewTabManager(
                         canGoBack = canBack,
                         canGoForward = canFwd,
                         isLoading = false,
-                        progress = 100
+                        progress = 100,
+                        isYouTubeTv = YouTubeTvMode.isYouTubeUrl(url)
                     )
                 }
             },
@@ -284,7 +294,8 @@ class WebViewTabManager(
                     it.copy(
                         url = url,
                         canGoBack = canBack,
-                        canGoForward = canFwd
+                        canGoForward = canFwd,
+                        isYouTubeTv = YouTubeTvMode.isYouTubeUrl(url)
                     )
                 }
             },
@@ -360,9 +371,14 @@ class WebViewTabManager(
         }
     }
 
-    private fun applySettingsToWebView(entry: TabEntry, viewMode: BrowserViewMode) {
-        if (entry.webView.settings.userAgentString != viewMode.userAgent) {
-            entry.webView.settings.userAgentString = viewMode.userAgent
+    private fun applySettingsToWebView(
+        entry: TabEntry,
+        viewMode: BrowserViewMode,
+        forceYouTubeTv: Boolean = entry.state.isYouTubeTv
+    ) {
+        val desiredUa = if (forceYouTubeTv) YouTubeTvMode.COBALT_TV_USER_AGENT else viewMode.userAgent
+        if (entry.webView.settings.userAgentString != desiredUa) {
+            entry.webView.settings.userAgentString = desiredUa
         }
         runCatching { entry.docStartScriptHandler?.remove() }
         entry.docStartScriptHandler = installDocumentStartScript(entry.webView, viewMode)

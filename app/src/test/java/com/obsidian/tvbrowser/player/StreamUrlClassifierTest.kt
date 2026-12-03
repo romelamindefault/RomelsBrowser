@@ -168,4 +168,21 @@ class StreamUrlClassifierTest {
         assertEquals(a, b)
         assertEquals("https://cdn.example.com/videos/4k/Master.m3u8", a)
     }
+
+    @Test
+    fun proxyUnwrappingAndPromoRejection_matchAnantPlaySnifferRules() {
+        val proxyMaster = "https://worker.example.net/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fshow%2Fmaster.m3u8"
+        val proxyVariant = "https://worker.example.net/proxy/hls?url=https%3A%2F%2Fcdn.example%2Fshow%2F720p%2Findex.m3u8"
+
+        assertTrue(StreamUrlClassifier.isLikelyMasterPlaylist(proxyMaster))
+        assertTrue(StreamUrlClassifier.isLikelyVariantPlaylist(proxyVariant))
+        assertFalse(
+            StreamUrlClassifier.shouldReplacePrimaryStream(
+                DetectedStream(proxyMaster, "application/x-mpegURL"),
+                DetectedStream(proxyVariant, "application/x-mpegURL")
+            )
+        )
+        assertNull(StreamUrlClassifier.classify("https://cdn.example.com/promo/intro.m3u8"))
+        assertNull(StreamUrlClassifier.classify("https://cdn.example.com/bumpers/logo.mp4"))
+    }
 }

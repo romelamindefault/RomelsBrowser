@@ -55,6 +55,17 @@ class AnantWebViewClient(
         if (!isHttp) {
             return true
         }
+        if (request.isForMainFrame && YouTubeTvMode.isYouTubeUrl(url)) {
+            val rewritten = YouTubeTvMode.toYouTubeTvUrl(url)
+            if (rewritten != url && view != null) {
+                view.settings.userAgentString = YouTubeTvMode.COBALT_TV_USER_AGENT
+                view.loadUrl(rewritten)
+                return true
+            }
+            if (view != null && view.settings.userAgentString != YouTubeTvMode.COBALT_TV_USER_AGENT) {
+                view.settings.userAgentString = YouTubeTvMode.COBALT_TV_USER_AGENT
+            }
+        }
         if (isAdblockEnabled()) {
             val reqHost = UrlUtils.extractHost(url)
             val pageHost = currentPageHost
@@ -220,6 +231,13 @@ class AnantWebViewClient(
         if (view == null) return
         val adblockOn = isAdblockEnabled()
         val ublockOn = isUblockEnabled()
+        if (ScriptletEngine.isYouTubeHost(host)) {
+            view.evaluateJavascript(
+                WebViewScripts.buildSetAdblockEnabledScript(adblockOn && ublockOn),
+                null
+            )
+            return
+        }
         view.evaluateJavascript(
             WebViewScripts.buildSpeedBoostScript(isWebpageBoostEnabled()),
             null
@@ -244,12 +262,16 @@ class AnantWebViewClient(
 
     private fun injectEarlyPageScripts(view: WebView?, host: String?) {
         if (view == null) return
-        view.evaluateJavascript(WebViewScripts.buildViewModeScript(getViewMode()), null)
         if (ScriptletEngine.isYouTubeHost(host)) {
-            view.evaluateJavascript(WebViewScripts.YOUTUBE_4K_HINT_SCRIPT, null)
-        } else {
-            view.evaluateJavascript(WebViewScripts.ANANT_MEDIA_INSPECTOR_SCRIPT, null)
+            view.evaluateJavascript(YouTubeTvMode.TIZENTUBE_SCRIPT, null)
+            view.evaluateJavascript(
+                WebViewScripts.buildSetAdblockEnabledScript(isAdblockEnabled() && isUblockEnabled()),
+                null
+            )
+            return
         }
+        view.evaluateJavascript(WebViewScripts.buildViewModeScript(getViewMode()), null)
+        view.evaluateJavascript(WebViewScripts.ANANT_MEDIA_INSPECTOR_SCRIPT, null)
         if (isWebpageBoostEnabled()) {
             view.evaluateJavascript(WebViewScripts.buildSpeedBoostScript(true), null)
         }
