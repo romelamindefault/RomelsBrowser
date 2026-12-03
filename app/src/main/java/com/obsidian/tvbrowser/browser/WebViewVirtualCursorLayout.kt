@@ -10,54 +10,36 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.ViewConfigurationCompat
 import androidx.core.view.WindowInsetsCompat
-import org.mozilla.geckoview.GeckoSession
-import org.mozilla.geckoview.GeckoView
 import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * Hosts a hardware-accelerated [GeckoView] (`BACKEND_SURFACE_VIEW`) with a lightweight virtual
- * mouse cursor controlled by TV D-pad. During fullscreen video playback, the cursor view switches
- * to [View.GONE] after 2.5s of inactivity so zero Android views sit over the video surface.
+ * Hosts the active Chromium [WebView] inside [webContainer] and renders a smooth D-pad virtual
+ * mouse cursor above it, with automatic edge scrolling, top-edge overlay summon, input focus
+ * keyboard reveal, and hit-testing hooks for floating Compose pills.
  */
-class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
+class WebViewVirtualCursorLayout(context: Context) : FrameLayout(context) {
 
-    val geckoView: GeckoView = GeckoView(context).apply {
-        // GeckoView defaults to BACKEND_SURFACE_VIEW in init(); calling setViewBackend()
-        // recreates SurfaceView without re-attaching SurfaceHolder.Callback in GeckoView 151.
-        coverUntilFirstPaint(Color.parseColor("#090A0D"))
-        isFocusable = true
-        isFocusableInTouchMode = true
+    private val webContainer = FrameLayout(context).apply {
+        setBackgroundColor(Color.parseColor("#090A0D"))
     }
 
+    var activeWebView: WebView? = null
+        private set
+
     var onTopEdgeSummon: (() -> Unit)? = null
-    var onCheckCanScrollUp: ((normX: Float, normY: Float, callback: (Boolean) -> Unit) -> Unit)? = null
-    var onCheckInputFocus: ((callback: (Boolean) -> Unit) -> Unit)? = null
     var onInterceptCursorClick: ((x: Float, y: Float) -> Boolean)? = null
-    var onFullscreenUserActivity: (() -> Unit)? = null
 
     @Volatile
     var isImeVisible: Boolean = false
         private set
-
-    var isVideoFullscreen: Boolean = false
-        set(value) {
-            if (field != value) {
-                field = value
-                if (value) {
-                    scheduleFullscreenCursorHide()
-                } else {
-                    cancelFullscreenCursorHide()
-                    cursorOverlay.visibility = View.VISIBLE
-                    cursorOverlay.invalidate()
-                }
-            }
-        }
 
     private var cursorEnabled = false
     private var cursorX = 0f
@@ -108,12 +90,6 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
         visibility = View.VISIBLE
     }
 
-    private val autoHideCursorRunnable = Runnable {
-        if (isVideoFullscreen) {
-            cursorOverlay.visibility = View.GONE
-        }
-    }
-
     private val tickRunnable = object : Runnable {
         override fun run() {
             if (!cursorEnabled || !isMoving || (dpadX == 0 && dpadY == 0)) {
@@ -143,7 +119,7 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
 
     init {
         addView(
-            geckoView,
+            webContainer,
             LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
         addView(
@@ -161,14 +137,18 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
         }
     }
 
-    fun attachSession(session: GeckoSession?) {
-        val current = geckoView.session
-        if (current === session && session != null && session.isOpen) return
-        if (current != null) {
-            geckoView.releaseSession()
+    fun attachWebView(webView: WebView?) {
+        if (activeWebView === webView && webView != null && webView.parent === webContainer) {
+            return
         }
-        if (session != null && session.isOpen) {
-            geckoView.setSession(session)
+        activeWebView = webView
+        webContainer.removeAllViews()
+        if (webView != null) {
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webContainer.addView(
+                webView,
+                LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            )
         }
     }
 
@@ -177,18 +157,13 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
         cursorEnabled = enabled
         if (!enabled) {
             stopMovement()
-            cancelFullscreenCursorHide()
         } else {
             if (!cursorInitialized && width > 0 && height > 0) {
                 cursorX = width * 0.5f
                 cursorY = height * 0.45f
                 cursorInitialized = true
             }
-            if (isVideoFullscreen) {
-                scheduleFullscreenCursorHide()
-            } else {
-                cursorOverlay.visibility = View.VISIBLE
-            }
+            cursorOverlay.visibility = View.VISIBLE
         }
         cursorOverlay.invalidate()
     }
@@ -214,7 +189,6 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    revealCursorIfNeeded()
                     val newDx = when (event.keyCode) {
                         KeyEvent.KEYCODE_DPAD_LEFT -> -1
                         KeyEvent.KEYCODE_DPAD_RIGHT -> 1
@@ -259,37 +233,12 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    revealCursorIfNeeded()
                     performCursorClick()
                 }
                 return true
             }
         }
         return false
-    }
-
-    private fun revealCursorIfNeeded() {
-        if (isVideoFullscreen) {
-            if (cursorOverlay.visibility != View.VISIBLE) {
-                cursorOverlay.visibility = View.VISIBLE
-            }
-            scheduleFullscreenCursorHide()
-            onFullscreenUserActivity?.invoke()
-        } else {
-            cancelFullscreenCursorHide()
-            if (cursorOverlay.visibility != View.VISIBLE) {
-                cursorOverlay.visibility = View.VISIBLE
-            }
-        }
-    }
-
-    private fun scheduleFullscreenCursorHide() {
-        removeCallbacks(autoHideCursorRunnable)
-        postDelayed(autoHideCursorRunnable, 2500L)
-    }
-
-    private fun cancelFullscreenCursorHide() {
-        removeCallbacks(autoHideCursorRunnable)
     }
 
     private fun stopMovement() {
@@ -302,6 +251,7 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
     }
 
     private fun moveCursorAndScroll(dx: Float, dy: Float, dtMs: Long) {
+        val wv = activeWebView ?: return
         val w = width.toFloat().coerceAtLeast(1f)
         val h = height.toFloat().coerceAtLeast(1f)
 
@@ -310,24 +260,24 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
         val nextX = cursorX + dx
         val nextY = cursorY + dy
 
-        val fs = isVideoFullscreen
-        if (!fs) {
-            if ((nextX < edgeMarginPx && dx < 0f) || (nextX > w - edgeMarginPx && dx > 0f)) {
-                dispatchMouseWheelScroll(dx, 0f)
-            }
+        if ((nextX < edgeMarginPx && dx < 0f) || (nextX > w - edgeMarginPx && dx > 0f)) {
+            dispatchMouseWheelScroll(wv, dx, 0f)
         }
 
         val scrollDy = dy * 0.85f
-        if (!fs && nextY < edgeMarginPx && dy < 0f) {
-            dispatchMouseWheelScroll(0f, scrollDy)
+        if (nextY < edgeMarginPx && dy < 0f) {
+            dispatchMouseWheelScroll(wv, 0f, scrollDy)
             val nowMs = SystemClock.uptimeMillis()
             if (nowMs - lastInnerScrollCheckMs >= 140L) {
                 lastInnerScrollCheckMs = nowMs
-                onCheckCanScrollUp?.invoke(cursorX / w, cursorY / h) { canUp ->
-                    innerCanScrollUp = canUp
+                wv.evaluateJavascript(
+                    WebViewScripts.buildCanScrollUpAtPointScript(cursorX / w, cursorY / h)
+                ) { raw ->
+                    innerCanScrollUp = raw?.trim('"', ' ') == "1"
                 }
             }
-            if (!innerCanScrollUp && cursorY <= 6f * density) {
+            val atPageTop = wv.scrollY <= 2 && !innerCanScrollUp
+            if (atPageTop && cursorY <= 6f * density) {
                 topEdgePushAccumMs += dtMs
                 if (topEdgePushAccumMs >= 260L) {
                     stopMovement()
@@ -337,8 +287,8 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
             } else {
                 topEdgePushAccumMs = 0L
             }
-        } else if (!fs && nextY > h - edgeMarginPx && dy > 0f) {
-            dispatchMouseWheelScroll(0f, scrollDy)
+        } else if (nextY > h - edgeMarginPx && dy > 0f) {
+            dispatchMouseWheelScroll(wv, 0f, scrollDy)
             topEdgePushAccumMs = 0L
         } else {
             topEdgePushAccumMs = 0L
@@ -349,11 +299,11 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
         cursorX = clampedX
         cursorY = clampedY
         if (abs(clampedX - prevX) > 0.25f || abs(clampedY - prevY) > 0.25f) {
-            dispatchHover(clampedX, clampedY)
+            dispatchHover(wv, clampedX, clampedY)
         }
     }
 
-    private fun dispatchMouseWheelScroll(dxPx: Float, dyPx: Float) {
+    private fun dispatchMouseWheelScroll(wv: WebView, dxPx: Float, dyPx: Float) {
         if (dxPx == 0f && dyPx == 0f) return
         val now = SystemClock.uptimeMillis()
         val coords = scrollPointerCoords[0]
@@ -380,13 +330,15 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
             0
         )
         try {
-            geckoView.dispatchGenericMotionEvent(ev)
+            if (!wv.dispatchGenericMotionEvent(ev)) {
+                wv.scrollBy(dxPx.toInt(), dyPx.toInt())
+            }
         } finally {
             ev.recycle()
         }
     }
 
-    private fun dispatchHover(x: Float, y: Float) {
+    private fun dispatchHover(wv: WebView, x: Float, y: Float) {
         val now = SystemClock.uptimeMillis()
         val coords = hoverPointerCoords[0]
         coords.clear()
@@ -409,7 +361,7 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
             0
         )
         try {
-            geckoView.dispatchGenericMotionEvent(hover)
+            wv.dispatchGenericMotionEvent(hover)
         } finally {
             hover.recycle()
         }
@@ -427,15 +379,16 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
         if (onInterceptCursorClick?.invoke(x, y) == true) {
             return
         }
-        val skipImeCheck = isVideoFullscreen
-        if (!geckoView.hasFocus()) {
-            geckoView.requestFocus(View.FOCUS_DOWN)
+
+        val wv = activeWebView ?: return
+        if (!wv.hasFocus()) {
+            wv.requestFocus(View.FOCUS_DOWN)
         }
         val downTime = SystemClock.uptimeMillis()
         val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0).apply {
             source = InputDevice.SOURCE_TOUCHSCREEN
         }
-        geckoView.dispatchTouchEvent(down)
+        wv.dispatchTouchEvent(down)
         down.recycle()
 
         val upRunnable = object : Runnable {
@@ -447,22 +400,21 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
                 val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, x, y, 0).apply {
                     source = InputDevice.SOURCE_TOUCHSCREEN
                 }
-                geckoView.dispatchTouchEvent(up)
+                wv.dispatchTouchEvent(up)
                 up.recycle()
 
-                if (!skipImeCheck) {
-                    postDelayed({
-                        onCheckInputFocus?.invoke { editable ->
-                            if (editable && !isImeVisible) {
-                                if (!geckoView.hasFocus()) {
-                                    geckoView.requestFocus()
-                                }
-                                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                                imm?.showSoftInput(geckoView, 0)
+                postDelayed({
+                    val currentWv = activeWebView ?: return@postDelayed
+                    currentWv.evaluateJavascript(WebViewScripts.INPUT_FOCUS_CHECK_SCRIPT) { raw ->
+                        if (raw?.trim('"', ' ') == "true" && !isImeVisible) {
+                            if (!currentWv.hasFocus()) {
+                                currentWv.requestFocus()
                             }
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.showSoftInput(currentWv, 0)
                         }
-                    }, 160L)
-                }
+                    }
+                }, 160L)
             }
         }
         pendingClickUpRunnable = upRunnable
@@ -473,7 +425,6 @@ class GeckoVirtualCursorLayout(context: Context) : FrameLayout(context) {
         pendingClickUpRunnable?.let { removeCallbacks(it) }
         pendingClickUpRunnable = null
         stopMovement()
-        cancelFullscreenCursorHide()
         super.onDetachedFromWindow()
     }
 

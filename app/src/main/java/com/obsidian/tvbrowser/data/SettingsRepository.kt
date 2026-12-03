@@ -25,15 +25,17 @@ class SettingsRepository(context: Context) {
         val searchEngine = SearchEngine.fromKey(prefs.getString(KEY_SEARCH_ENGINE, SearchEngine.DUCKDUCKGO.key))
         val viewMode = BrowserViewMode.fromKey(prefs.getString(KEY_VIEW_MODE, BrowserViewMode.DESKTOP.key))
         val adblockEnabled = prefs.getBoolean(KEY_ADBLOCK_ENABLED, true)
-        val scriptletsEnabled = prefs.getBoolean(KEY_SCRIPTLETS_ENABLED, true)
-        val nativePlayerEnabled = prefs.getBoolean(KEY_NATIVE_PLAYER_ENABLED, false)
+        val braveAdblockEnabled = prefs.getBoolean(KEY_BRAVE_ADBLOCK, true)
+        val ublockAdblockEnabled = prefs.getBoolean(KEY_UBLOCK_ADBLOCK, true)
+        val nativePlayerEnabled = prefs.getBoolean(KEY_NATIVE_PLAYER_ENABLED, true)
         return BrowserSettings(
             speedMode = speed,
             webpageBoostEnabled = webpageBoost,
             searchEngine = searchEngine,
             viewMode = viewMode,
             adblockEnabled = adblockEnabled,
-            scriptletsEnabled = scriptletsEnabled,
+            braveAdblockEnabled = braveAdblockEnabled,
+            ublockAdblockEnabled = ublockAdblockEnabled,
             nativePlayerEnabled = nativePlayerEnabled
         )
     }
@@ -67,9 +69,14 @@ class SettingsRepository(context: Context) {
         _settings.value = _settings.value.copy(adblockEnabled = enabled)
     }
 
-    fun setScriptletsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SCRIPTLETS_ENABLED, enabled).apply()
-        _settings.value = _settings.value.copy(scriptletsEnabled = enabled)
+    fun setBraveAdblockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BRAVE_ADBLOCK, enabled).apply()
+        _settings.value = _settings.value.copy(braveAdblockEnabled = enabled)
+    }
+
+    fun setUblockAdblockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UBLOCK_ADBLOCK, enabled).apply()
+        _settings.value = _settings.value.copy(ublockAdblockEnabled = enabled)
     }
 
     fun setNativePlayerEnabled(enabled: Boolean) {
@@ -84,7 +91,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_SEARCH_ENGINE = "search_engine"
         private const val KEY_VIEW_MODE = "browser_view_mode"
         private const val KEY_ADBLOCK_ENABLED = "adblock_enabled"
-        private const val KEY_SCRIPTLETS_ENABLED = "adblock_scriptlets"
-        private const val KEY_NATIVE_PLAYER_ENABLED = "auto_native_player_enabled"
+        private const val KEY_BRAVE_ADBLOCK = "brave_adblock_enabled"
+        private const val KEY_UBLOCK_ADBLOCK = "ublock_adblock_enabled"
+        private const val KEY_NATIVE_PLAYER_ENABLED = "anant_auto_player_v3"
     }
 }

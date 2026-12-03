@@ -14,14 +14,17 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 
 class AdblockRepository(context: Context) {
 
     private val listsFile = File(context.filesDir, "adblock_lists.json")
+    private val migratedMarker = File(context.filesDir, ".adblock_v3_migrated")
     private val customRulesFile = File(context.filesDir, "custom_rules.txt")
     private val cacheDir = File(context.filesDir, "adblock_cache").apply { mkdirs() }
+    private val presetCacheDir = File(context.filesDir, "adblock_preset_cache").apply { mkdirs() }
     private val lock = Any()
 
     private val _lists = MutableStateFlow(loadLists())
@@ -33,11 +36,11 @@ class AdblockRepository(context: Context) {
     private fun loadLists(): List<FilterListEntry> {
         synchronized(lock) {
             if (!listsFile.exists()) {
-                val defaults = DefaultRules.defaultFilterLists()
-                saveListsLocked(defaults)
-                return defaults
+                migratedMarker.writeText("1")
+                saveListsLocked(emptyList())
+                return emptyList()
             }
-            return runCatching {
+            val parsed = runCatching {
                 val arr = JSONArray(listsFile.readText())
                 buildList {
                     for (i in 0 until arr.length()) {
@@ -57,7 +60,16 @@ class AdblockRepository(context: Context) {
                         )
                     }
                 }
-            }.getOrElse { DefaultRules.defaultFilterLists() }
+            }.getOrElse { emptyList() }
+
+            if (!migratedMarker.exists()) {
+                val builtInLower = DefaultRules.BUILT_IN_PRESET_URLS.map { it.lowercase(Locale.US) }.toSet()
+                val customOnly = parsed.filterNot { it.url.trim().lowercase(Locale.US) in builtInLower }
+                migratedMarker.writeText("1")
+                saveListsLocked(customOnly)
+                return customOnly
+            }
+            return parsed
         }
     }
 
@@ -128,28 +140,6 @@ class AdblockRepository(context: Context) {
         return addedLists to rawRules.size
     }
 
-    fun addRecommendedBraveLists(): Int {
-        var added = 0
-        synchronized(lock) {
-            val current = _lists.value.toMutableList()
-            for (preset in DefaultRules.braveRecommendedLists()) {
-                val existingIdx = current.indexOfFirst { it.url.equals(preset.url, ignoreCase = true) }
-                if (existingIdx < 0) {
-                    current.add(preset)
-                    added++
-                } else if (!current[existingIdx].enabled) {
-                    current[existingIdx] = current[existingIdx].copy(enabled = true)
-                    added++
-                }
-            }
-            if (added > 0) {
-                saveListsLocked(current)
-                _lists.value = current
-            }
-        }
-        return added
-    }
-
     fun toggleList(id: String) {
         synchronized(lock) {
             val updated = _lists.value.map {
@@ -171,7 +161,7 @@ class AdblockRepository(context: Context) {
 
     fun replaceListsAndCustomRules(newLists: List<FilterListEntry>, customRulesText: String) {
         synchronized(lock) {
-            val existingByUrl = _lists.value.associateBy { it.url.lowercase() }
+            val existingByUrl = _lists.value.associateBy { it.url.lowercase(Locale.US) }
             val merged = newLists.mapNotNull { entry ->
                 val url = entry.url.trim()
                 if (!url.startsWith("http://", ignoreCase = true) &&
@@ -179,7 +169,7 @@ class AdblockRepository(context: Context) {
                 ) {
                     null
                 } else {
-                    val prev = existingByUrl[url.lowercase()]
+                    val prev = existingByUrl[url.lowercase(Locale.US)]
                     FilterListEntry(
                         id = entry.id.ifBlank { prev?.id ?: UUID.randomUUID().toString() },
                         name = entry.name.trim().ifBlank { deriveListName(url) },
@@ -206,10 +196,37 @@ class AdblockRepository(context: Context) {
         }
     }
 
-    fun updateAllLists(onProgress: ((String) -> Unit)? = null): UpdateSummary {
-        val currentLists = _lists.value
+    fun forEachPresetCachedLine(id: String, consumer: (String) -> Unit) {
+        val file = presetCacheFileFor(id)
+        if (!file.exists()) return
+        file.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach(consumer)
+        }
+    }
+
+    fun updateAllLists(
+        braveEnabled: Boolean = true,
+        ublockEnabled: Boolean = true,
+        onProgress: ((String) -> Unit)? = null
+    ): UpdateSummary {
         var successCount = 0
         var failCount = 0
+
+        val presetsToSync = buildList {
+            if (braveEnabled) addAll(DefaultRules.bravePresetLists())
+            if (ublockEnabled) addAll(DefaultRules.ublockPresetLists())
+        }
+        for (preset in presetsToSync) {
+            onProgress?.invoke("Updating ${preset.name}...")
+            val result = downloadListToFile(preset.url, presetCacheFileFor(preset.id))
+            if (result.isSuccess) {
+                successCount++
+            } else {
+                failCount++
+            }
+        }
+
+        val currentLists = _lists.value
         val updated = currentLists.map { entry ->
             if (!entry.enabled) return@map entry
             onProgress?.invoke("Updating ${entry.name}...")
@@ -243,7 +260,7 @@ class AdblockRepository(context: Context) {
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "RomelsBrowser/1.0")
+                setRequestProperty("User-Agent", "RomelsBrowser/3.0")
                 setRequestProperty("Accept-Encoding", "gzip")
             }
             val code = conn.responseCode
@@ -302,6 +319,11 @@ class AdblockRepository(context: Context) {
     private fun cacheFileFor(id: String): File {
         val safe = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         return File(cacheDir, "$safe.txt")
+    }
+
+    private fun presetCacheFileFor(id: String): File {
+        val safe = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return File(presetCacheDir, "$safe.txt")
     }
 
     data class UpdateSummary(val successCount: Int, val failCount: Int)

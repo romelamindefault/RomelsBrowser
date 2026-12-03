@@ -67,6 +67,13 @@ class UrlUtilsAndEs5ScriptsTest {
             WebViewScripts.buildViewModeScript(BrowserViewMode.DESKTOP),
             WebViewScripts.buildViewModeScript(BrowserViewMode.MOBILE),
             WebViewScripts.buildViewModeScript(BrowserViewMode.TV),
+            WebViewScripts.YOUTUBE_4K_HINT_SCRIPT,
+            WebViewScripts.ANANT_MEDIA_INSPECTOR_SCRIPT,
+            WebViewScripts.PAUSE_ALL_MEDIA_SCRIPT,
+            WebViewScripts.TRIGGER_SCAN_CONTROLS_SCRIPT,
+            WebViewScripts.buildClickServerScript("sv_1"),
+            WebViewScripts.buildClickEpisodeScript("next"),
+            WebViewScripts.buildAnantDocumentStartScript(BrowserViewMode.DESKTOP),
             ScriptletEngine.buildDocumentStartScript(true, true, BrowserViewMode.DESKTOP)
         )
 

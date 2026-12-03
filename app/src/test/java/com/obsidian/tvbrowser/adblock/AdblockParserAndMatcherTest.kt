@@ -312,4 +312,26 @@ class AdblockParserAndMatcherTest {
         assertTrue(snapshot.exportedBlockedDomains.contains("ads.example.com"))
         assertTrue(snapshot.exportedAllowedDomains.contains("safe.example.com"))
     }
+
+    @Test
+    fun braveAndUblockPresets_areDistinctAndBlockAdsWithoutBreakingYouTube() {
+        val brave = DefaultRules.bravePresetLists()
+        val ublock = DefaultRules.ublockPresetLists()
+        assertTrue(brave.isNotEmpty())
+        assertTrue(ublock.isNotEmpty())
+        val braveUrls = brave.map { it.url }.toSet()
+        val ublockUrls = ublock.map { it.url }.toSet()
+        assertTrue(braveUrls.intersect(ublockUrls).isEmpty())
+
+        val snapshot = AdblockRuleBuilder()
+            .parseText(DefaultRules.BUILTIN_BASELINE_RULES)
+            .parseText(DefaultRules.UBLOCK_BUILTIN_RULES)
+            .build()
+
+        assertTrue(snapshot.shouldBlock("https://pubads.g.doubleclick.net/gampad/ads", "stream.example"))
+        assertTrue(snapshot.shouldBlock("https://cdn.popads.net/pop.js", "stream.example"))
+        assertTrue(snapshot.shouldBlock("https://www.youtube.com/pagead/lvz", "www.youtube.com"))
+        assertFalse(snapshot.shouldBlock("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "www.youtube.com"))
+        assertFalse(snapshot.shouldBlock("https://rr1---sn.googlevideo.com/videoplayback?id=1", "www.youtube.com"))
+    }
 }

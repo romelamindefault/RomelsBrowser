@@ -19,10 +19,9 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockRepository
-import com.obsidian.tvbrowser.browser.GeckoVirtualCursorLayout
+import com.obsidian.tvbrowser.browser.WebViewVirtualCursorLayout
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
-import com.obsidian.tvbrowser.gecko.GeckoEngineManager
 import com.obsidian.tvbrowser.ui.BrowserApp
 import com.obsidian.tvbrowser.ui.BrowserController
 
@@ -59,9 +58,21 @@ class MainActivity : ComponentActivity() {
         adblockRepo = AdblockRepository(applicationContext)
         adblockEngine = AdblockEngine(adblockRepo)
 
+        val initialSettings = settingsRepo.settings.value
+        if (!initialSettings.braveAdblockEnabled || !initialSettings.ublockAdblockEnabled) {
+            adblockEngine.reloadFromDiskAsync(
+                braveEnabled = initialSettings.braveAdblockEnabled,
+                ublockEnabled = initialSettings.ublockAdblockEnabled
+            )
+        }
+
         extractExternalUrl(intent)?.let { pendingExternalUrl = it }
 
-        val cursorLayout = GeckoVirtualCursorLayout(this)
+        val cursorLayout = WebViewVirtualCursorLayout(this)
+        val fullscreenVideoContainer = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(Color.BLACK)
+        }
         val nativePlayerHost = FrameLayout(this).apply {
             visibility = View.GONE
             setBackgroundColor(Color.BLACK)
@@ -74,6 +85,13 @@ class MainActivity : ComponentActivity() {
         val rootContainer = FrameLayout(this).apply {
             addView(
                 cursorLayout,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            addView(
+                fullscreenVideoContainer,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -96,6 +114,7 @@ class MainActivity : ComponentActivity() {
         }
 
         controller.cursorLayout = cursorLayout
+        controller.fullscreenVideoContainer = fullscreenVideoContainer
         controller.nativePlayerHost = nativePlayerHost
         setContentView(rootContainer)
 
@@ -135,7 +154,7 @@ class MainActivity : ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // 0. GeckoView Fullscreen Video: Back exits fullscreen; D-pad & OK drive cursor over GeckoView
+        // 0. WebView Fullscreen Video: Back exits fullscreen; D-pad & OK drive FullscreenVideoHost cursor
         if (controller.isVideoFullscreen) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_DOWN) return true
@@ -144,7 +163,7 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
             }
-            if (controller.cursorLayout?.handleKeyEvent(event) == true) {
+            if (controller.tabManager?.handleFullscreenKeyEvent(event) == true) {
                 return true
             }
             return super.dispatchKeyEvent(event)
@@ -222,10 +241,9 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (!controller.isHomeScreen) {
-            val activeTab = controller.tabManager?.getActiveTabState()
-            val session = controller.tabManager?.getActiveSession()
-            if (session != null && activeTab?.canGoBack == true) {
-                session.goBack()
+            val webView = controller.tabManager?.getActiveWebView()
+            if (webView != null && webView.canGoBack()) {
+                webView.goBack()
             } else {
                 controller.pendingNewTab = false
                 controller.isHomeScreen = true
@@ -246,17 +264,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!controller.isNativePlayerActive && !controller.isHomeScreen) {
+            controller.tabManager?.setActiveTabPaused(false)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (controller.isNativePlayerActive) {
             controller.nativePlayerController?.pause()
+        } else {
+            controller.tabManager?.setActiveTabPaused(true)
         }
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(backLongPressRunnable)
         controller.nativePlayerController?.release(controller.nativePlayerHost)
-        GeckoEngineManager.setActiveTabSession(null)
+        controller.tabManager?.closeAllTabs()
         adblockEngine.shutdown()
         super.onDestroy()
     }

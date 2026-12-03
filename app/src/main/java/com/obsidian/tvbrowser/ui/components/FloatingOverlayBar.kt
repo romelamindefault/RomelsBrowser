@@ -40,7 +40,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import com.obsidian.tvbrowser.gecko.BrowserTabState
+import com.obsidian.tvbrowser.browser.BrowserTabState
 import com.obsidian.tvbrowser.model.BrowserViewMode
 import com.obsidian.tvbrowser.ui.theme.LocalSpeedMode
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors

@@ -28,16 +28,40 @@ class AdblockEngine(private val repository: AdblockRepository) {
         reloadFromDiskAsync()
     }
 
-    fun reloadFromDiskAsync(onDone: (() -> Unit)? = null) {
+    fun reloadFromDiskAsync(
+        braveEnabled: Boolean = true,
+        ublockEnabled: Boolean = true,
+        onDone: (() -> Unit)? = null
+    ) {
         executor.execute {
-            reloadFromDiskSync()
+            reloadFromDiskSync(braveEnabled = braveEnabled, ublockEnabled = ublockEnabled)
             onDone?.invoke()
         }
     }
 
-    fun reloadFromDiskSync() {
+    fun reloadFromDiskSync(
+        braveEnabled: Boolean = true,
+        ublockEnabled: Boolean = true
+    ) {
         val builder = AdblockRuleBuilder()
-        builder.parseText(DefaultRules.BUILTIN_BASELINE_RULES)
+
+        if (braveEnabled) {
+            builder.parseText(DefaultRules.BUILTIN_BASELINE_RULES)
+            for (preset in DefaultRules.bravePresetLists()) {
+                repository.forEachPresetCachedLine(preset.id) { line ->
+                    builder.parseLine(line)
+                }
+            }
+        }
+
+        if (ublockEnabled) {
+            builder.parseText(DefaultRules.UBLOCK_BUILTIN_RULES)
+            for (preset in DefaultRules.ublockPresetLists()) {
+                repository.forEachPresetCachedLine(preset.id) { line ->
+                    builder.parseLine(line)
+                }
+            }
+        }
 
         for (entry in repository.lists.value) {
             if (!entry.enabled) continue

@@ -45,22 +45,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.obsidian.tvbrowser.adblock.AdblockEngine
 import com.obsidian.tvbrowser.adblock.AdblockRepository
-import com.obsidian.tvbrowser.browser.GeckoVirtualCursorLayout
+import com.obsidian.tvbrowser.browser.BrowserTabState
 import com.obsidian.tvbrowser.browser.UrlUtils
+import com.obsidian.tvbrowser.browser.WebViewTabManager
+import com.obsidian.tvbrowser.browser.WebViewVirtualCursorLayout
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
-import com.obsidian.tvbrowser.gecko.BrowserTabManager
-import com.obsidian.tvbrowser.gecko.BrowserTabState
-import com.obsidian.tvbrowser.gecko.GeckoEngineManager
 import com.obsidian.tvbrowser.model.Favorite
 import com.obsidian.tvbrowser.player.DetectedStream
 import com.obsidian.tvbrowser.player.ExternalQualitySource
@@ -90,9 +89,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class BrowserController {
-    var cursorLayout: GeckoVirtualCursorLayout? = null
+    var cursorLayout: WebViewVirtualCursorLayout? = null
+    var fullscreenVideoContainer: FrameLayout? = null
     var nativePlayerHost: FrameLayout? = null
-    var tabManager: BrowserTabManager? = null
+    var tabManager: WebViewTabManager? = null
     var nativePlayerController: NativeVideoPlayerController? = null
 
     var isHomeScreen by mutableStateOf(true)
@@ -124,7 +124,7 @@ class BrowserController {
         get() = showQrModal || showAddFavorite || editingFavorite != null || showSettings || showFavoritesModal
 
     fun exitVideoFullscreen() {
-        tabManager?.getActiveSession()?.exitFullScreen()
+        tabManager?.exitVideoFullscreen()
         isVideoFullscreen = false
     }
 
@@ -174,35 +174,198 @@ fun BrowserApp(
     val scope = rememberCoroutineScope()
 
     var latestAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
+    var latestBraveEnabled by remember { mutableStateOf(settings.braveAdblockEnabled) }
+    var latestUblockEnabled by remember { mutableStateOf(settings.ublockAdblockEnabled) }
+    var latestWebpageBoostEnabled by remember { mutableStateOf(settings.webpageBoostEnabled) }
     var latestViewMode by remember { mutableStateOf(settings.viewMode) }
     var latestNativePlayerEnabled by remember { mutableStateOf(settings.nativePlayerEnabled) }
+
     latestAdblockEnabled = settings.adblockEnabled
+    latestBraveEnabled = settings.braveAdblockEnabled
+    latestUblockEnabled = settings.ublockAdblockEnabled
+    latestWebpageBoostEnabled = settings.webpageBoostEnabled
     latestViewMode = settings.viewMode
     latestNativePlayerEnabled = settings.nativePlayerEnabled
 
-    val runtime = remember {
-        GeckoEngineManager.ensureInitialized(context, adblockEngine, settings)
-    }
     val nativePlayerController = remember {
         NativeVideoPlayerController(context).also { controller.nativePlayerController = it }
     }
     val nativePlayerState by nativePlayerController.uiState.collectAsState()
-    val tabManager = remember(runtime) {
-        BrowserTabManager(
-            runtime = runtime,
+
+    var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
+    var appliedBraveEnabled by remember { mutableStateOf(settings.braveAdblockEnabled) }
+    var appliedUblockEnabled by remember { mutableStateOf(settings.ublockAdblockEnabled) }
+    var rootHasFocus by remember { mutableStateOf(false) }
+    var lastBasePageUrl by remember { mutableStateOf("") }
+    var serverSwitchTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    var pendingSwitchStartPosMs by remember { mutableStateOf(0L) }
+    var floatingPillBounds by remember { mutableStateOf<RectF?>(null) }
+    var fullscreenPillVisible by remember { mutableStateOf(true) }
+    var fullscreenPillActivityTick by remember { mutableIntStateOf(0) }
+    var fullscreenClickInterceptor by remember { mutableStateOf<((Float, Float) -> Boolean)?>(null) }
+    var fullscreenActivityNotifier by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun cancelServerSwitchTimeout() {
+        serverSwitchTimeoutJob?.cancel()
+        serverSwitchTimeoutJob = null
+        controller.isAwaitingServerSwitch = false
+        pendingSwitchStartPosMs = 0L
+        nativePlayerController.setSwitchingServer(null)
+    }
+
+    fun openNativePlayer(stream: DetectedStream, startPositionMs: Long = 0L) {
+        val host = controller.nativePlayerHost ?: return
+        val tabTitle = controller.tabManager?.getActiveTabState()?.title?.takeIf {
+            it.isNotBlank() && it != "New Tab"
+        }.orEmpty()
+        val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
+
+        cancelServerSwitchTimeout()
+        controller.tabManager?.pauseActiveMedia()
+        controller.tabManager?.scanActivePageControls()
+        controller.showOverlay = false
+        controller.showFavoritesModal = false
+        controller.showAddFavorite = false
+        controller.editingFavorite = null
+        controller.showSettings = false
+        controller.exitVideoFullscreen()
+        controller.tabManager?.setActiveTabPaused(true)
+        controller.fullscreenVideoContainer?.visibility = View.GONE
+        controller.cursorLayout?.visibility = View.GONE
+        host.visibility = View.VISIBLE
+        controller.activeNativeStream = enriched
+        nativePlayerController.attachAndPlay(
+            host = host,
+            stream = enriched,
+            externalSubtitles = controller.detectedSubtitles,
+            externalQualitySources = controller.detectedQualitySources,
+            startPositionMs = startPositionMs
+        )
+    }
+
+    fun mergeQualitySources(incoming: List<ExternalQualitySource>) {
+        val currentList = controller.detectedQualitySources
+        val merged = buildList {
+            val seenKeys = HashSet<String>()
+            for (q in currentList) {
+                if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
+            }
+            for (q in incoming) {
+                if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
+            }
+        }
+        if (merged.size != currentList.size) {
+            controller.detectedQualitySources = merged
+            if (controller.isNativePlayerActive) {
+                nativePlayerController.updateExternalQualitySources(merged)
+            }
+        }
+    }
+
+    fun handleStreamDetected(stream: DetectedStream) {
+        val tabTitle = controller.tabManager?.getActiveTabState()?.title?.takeIf {
+            it.isNotBlank() && it != "New Tab"
+        }.orEmpty()
+        val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
+        val key = StreamUrlClassifier.deduplicationKey(enriched.url)
+
+        val mimeLower = enriched.mimeType.orEmpty().lowercase()
+        if (!mimeLower.contains("mpegurl") && !mimeLower.contains("dash")) {
+            val inferredH = StreamUrlClassifier.inferHeightFromLabelOrUrl(null, enriched.url)
+            if (inferredH > 0) {
+                val qLabel = if (inferredH >= 2160) "2160p 4K" else "${inferredH}p"
+                mergeQualitySources(
+                    listOf(
+                        ExternalQualitySource(
+                            url = enriched.url,
+                            label = qLabel,
+                            height = inferredH,
+                            mimeType = enriched.mimeType,
+                            headers = enriched.headers
+                        )
+                    )
+                )
+            }
+        }
+
+        if (controller.isAwaitingServerSwitch ||
+            StreamUrlClassifier.shouldReplacePrimaryStream(controller.lastDetectedStream, enriched)
+        ) {
+            controller.lastDetectedStream = enriched
+        }
+
+        val currentActiveKey = controller.activeNativeStream?.let {
+            StreamUrlClassifier.deduplicationKey(it.url)
+        }
+        if (controller.isAwaitingServerSwitch && key != currentActiveKey) {
+            val resumeMs = pendingSwitchStartPosMs
+            openNativePlayer(enriched, startPositionMs = resumeMs)
+        } else if (latestNativePlayerEnabled &&
+            !controller.isHomeScreen &&
+            !controller.isNativePlayerActive &&
+            !controller.hasAnyModalOpen &&
+            key !in controller.dismissedStreamKeys
+        ) {
+            openNativePlayer(controller.lastDetectedStream ?: enriched)
+        }
+    }
+
+    fun handleSubtitleDetected(track: ExternalSubtitleTrack) {
+        val key = StreamUrlClassifier.deduplicationKey(track.url)
+        if (controller.detectedSubtitles.none { StreamUrlClassifier.deduplicationKey(it.url) == key }) {
+            val updated = controller.detectedSubtitles + track
+            controller.detectedSubtitles = updated
+            if (controller.isNativePlayerActive) {
+                nativePlayerController.updateExternalSubtitles(updated)
+            }
+        }
+    }
+
+    fun handlePageOptionsDetected(incoming: WebPageMediaOptions) {
+        val prev = controller.webMediaOptions
+        val validIncomingServers = if (incoming.servers.size >= 2) incoming.servers else emptyList()
+        val mergedServers = if (validIncomingServers.isNotEmpty()) {
+            validIncomingServers
+        } else {
+            prev.servers
+        }
+        controller.webMediaOptions = WebPageMediaOptions(
+            servers = mergedServers,
+            hasPrevEpisode = incoming.hasPrevEpisode || prev.hasPrevEpisode,
+            hasNextEpisode = incoming.hasNextEpisode || prev.hasNextEpisode,
+            prevLabel = if (incoming.hasPrevEpisode) incoming.prevLabel else prev.prevLabel,
+            nextLabel = if (incoming.hasNextEpisode) incoming.nextLabel else prev.nextLabel
+        )
+    }
+
+    val fullscreenContainer = controller.fullscreenVideoContainer ?: remember { FrameLayout(context) }
+    val tabManager = remember(fullscreenContainer) {
+        WebViewTabManager(
+            context = context,
+            fullscreenContainer = fullscreenContainer,
             adblockEngine = adblockEngine,
-            getAdblockEnabled = { latestAdblockEnabled },
             getViewMode = { latestViewMode },
-            onActiveSessionChanged = { session ->
-                controller.cursorLayout?.attachSession(session)
+            getAdblockEnabled = {
+                latestAdblockEnabled && (latestBraveEnabled || latestUblockEnabled)
+            },
+            getUblockEnabled = { latestUblockEnabled },
+            getWebpageBoostEnabled = { latestWebpageBoostEnabled },
+            onActiveWebViewChanged = { wv ->
+                controller.cursorLayout?.attachWebView(wv)
             },
             onFullscreenChanged = { full ->
                 controller.isVideoFullscreen = full
-            }
+            },
+            getOnInterceptCursorClick = { fullscreenClickInterceptor },
+            getOnFullscreenUserActivity = { fullscreenActivityNotifier },
+            onStreamDetected = { handleStreamDetected(it) },
+            onSubtitleDetected = { handleSubtitleDetected(it) },
+            onQualitySourcesDetected = { mergeQualitySources(it) },
+            onPageOptionsDetected = { handlePageOptionsDetected(it) }
         ).also { controller.tabManager = it }
     }
 
-    // Wire native GeckoVirtualCursorLayout callbacks once mounted in MainActivity's root FrameLayout
+    // Wire native WebViewVirtualCursorLayout callbacks once mounted in MainActivity
     LaunchedEffect(controller.cursorLayout, tabManager) {
         val cl = controller.cursorLayout ?: return@LaunchedEffect
         cl.onTopEdgeSummon = {
@@ -213,13 +376,7 @@ fun BrowserApp(
                 controller.showOverlay = true
             }
         }
-        cl.onCheckCanScrollUp = { fx, fy, cb ->
-            GeckoEngineManager.queryCanScrollUp(fx, fy, cb)
-        }
-        cl.onCheckInputFocus = { cb ->
-            GeckoEngineManager.queryInputFocus(cb)
-        }
-        tabManager.getActiveSession()?.let { cl.attachSession(it) }
+        tabManager.getActiveWebView()?.let { cl.attachWebView(it) }
     }
 
     val tabs by tabManager.tabs.collectAsState()
@@ -241,16 +398,22 @@ fun BrowserApp(
         updateStatusMessage = "Downloading enabled filter lists..."
         scope.launch {
             val summary = withContext(Dispatchers.IO) {
-                adblockRepo.updateAllLists { msg ->
+                adblockRepo.updateAllLists(
+                    braveEnabled = settings.braveAdblockEnabled,
+                    ublockEnabled = settings.ublockAdblockEnabled
+                ) { msg ->
                     scope.launch(Dispatchers.Main) {
                         updateStatusMessage = msg
                     }
                 }
             }
             withContext(Dispatchers.IO) {
-                adblockEngine.reloadFromDiskSync()
+                adblockEngine.reloadFromDiskSync(
+                    braveEnabled = settings.braveAdblockEnabled,
+                    ublockEnabled = settings.ublockAdblockEnabled
+                )
             }
-            GeckoEngineManager.notifyRulesReloaded()
+            tabManager.applyLiveSettingsToAll()
             isUpdatingLists = false
             updateStatusMessage = if (summary.failCount == 0) {
                 "Updated ${summary.successCount} list(s)."
@@ -258,52 +421,6 @@ fun BrowserApp(
                 "Updated ${summary.successCount}, failed ${summary.failCount}."
             }
         }
-    }
-
-    var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
-    var rootHasFocus by remember { mutableStateOf(false) }
-    var lastBasePageUrl by remember { mutableStateOf("") }
-    var serverSwitchTimeoutJob by remember { mutableStateOf<Job?>(null) }
-    var pendingSwitchStartPosMs by remember { mutableStateOf(0L) }
-    var floatingPillBounds by remember { mutableStateOf<RectF?>(null) }
-    var fullscreenPillVisible by remember { mutableStateOf(true) }
-    var fullscreenPillActivityTick by remember { mutableIntStateOf(0) }
-
-    fun cancelServerSwitchTimeout() {
-        serverSwitchTimeoutJob?.cancel()
-        serverSwitchTimeoutJob = null
-        controller.isAwaitingServerSwitch = false
-        pendingSwitchStartPosMs = 0L
-        nativePlayerController.setSwitchingServer(null)
-    }
-
-    fun openNativePlayer(stream: DetectedStream, startPositionMs: Long = 0L) {
-        val host = controller.nativePlayerHost ?: return
-        val tabTitle = tabManager.getActiveTabState()?.title?.takeIf {
-            it.isNotBlank() && it != "New Tab"
-        }.orEmpty()
-        val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
-
-        cancelServerSwitchTimeout()
-        GeckoEngineManager.pausePageMedia()
-        GeckoEngineManager.scanPageControls()
-        controller.showOverlay = false
-        controller.showFavoritesModal = false
-        controller.showAddFavorite = false
-        controller.editingFavorite = null
-        controller.showSettings = false
-        controller.exitVideoFullscreen()
-        tabManager.getActiveSession()?.setActive(false)
-        controller.cursorLayout?.visibility = View.GONE
-        host.visibility = View.VISIBLE
-        controller.activeNativeStream = enriched
-        nativePlayerController.attachAndPlay(
-            host = host,
-            stream = enriched,
-            externalSubtitles = controller.detectedSubtitles,
-            externalQualitySources = controller.detectedQualitySources,
-            startPositionMs = startPositionMs
-        )
     }
 
     fun switchWebServer(option: WebServerOption) {
@@ -316,16 +433,15 @@ fun BrowserApp(
                 it.copy(isActive = it.id == option.id)
             }
         )
-        // Temporarily re-enable active session (with cursorLayout still hidden) so webpage server JS runs
-        tabManager.getActiveSession()?.setActive(true)
-        GeckoEngineManager.clickPageServer(option.id)
+        tabManager.setActiveTabPaused(false)
+        tabManager.clickActiveServer(option.id)
 
         serverSwitchTimeoutJob = scope.launch {
             delay(12_000L)
             if (controller.isAwaitingServerSwitch) {
                 cancelServerSwitchTimeout()
                 if (controller.isNativePlayerActive) {
-                    tabManager.getActiveSession()?.setActive(false)
+                    tabManager.setActiveTabPaused(true)
                 }
             }
         }
@@ -340,15 +456,15 @@ fun BrowserApp(
         controller.detectedQualitySources = emptyList()
         controller.dismissedStreamKeys.clear()
         nativePlayerController.setSwitchingServer(label)
-        tabManager.getActiveSession()?.setActive(true)
-        GeckoEngineManager.clickPageEpisode(direction)
+        tabManager.setActiveTabPaused(false)
+        tabManager.clickActiveEpisode(direction)
 
         serverSwitchTimeoutJob = scope.launch {
             delay(12_000L)
             if (controller.isAwaitingServerSwitch) {
                 cancelServerSwitchTimeout()
                 if (controller.isNativePlayerActive) {
-                    tabManager.getActiveSession()?.setActive(false)
+                    tabManager.setActiveTabPaused(true)
                 }
             }
         }
@@ -367,16 +483,12 @@ fun BrowserApp(
         controller.activeNativeStream = null
         controller.nativePlayerHost?.visibility = View.GONE
         controller.cursorLayout?.visibility = View.VISIBLE
-        tabManager.getActiveSession()?.setActive(true)
+        tabManager.setActiveTabPaused(false)
     }
 
     LaunchedEffect(controller.cursorLayout) {
         val cl = controller.cursorLayout ?: return@LaunchedEffect
-        cl.onFullscreenUserActivity = {
-            fullscreenPillVisible = true
-            fullscreenPillActivityTick++
-        }
-        cl.onInterceptCursorClick = { x, y ->
+        val interceptor: (Float, Float) -> Boolean = { x, y ->
             val bounds = floatingPillBounds
             val stream = controller.lastDetectedStream
             if (bounds != null &&
@@ -395,6 +507,12 @@ fun BrowserApp(
             } else {
                 false
             }
+        }
+        cl.onInterceptCursorClick = interceptor
+        fullscreenClickInterceptor = interceptor
+        fullscreenActivityNotifier = {
+            fullscreenPillVisible = true
+            fullscreenPillActivityTick++
         }
     }
 
@@ -434,12 +552,12 @@ fun BrowserApp(
 
         val shouldOpenNew = controller.pendingNewTab
         controller.pendingNewTab = false
-        val session = if (shouldOpenNew) {
-            tabManager.openNewTab(target, settings.viewMode, settings.adblockEnabled)
+        val wv = if (shouldOpenNew) {
+            tabManager.openNewTab(target, settings.viewMode)
         } else {
-            tabManager.openOrNavigateActiveTab(target, settings.viewMode, settings.adblockEnabled)
+            tabManager.openOrNavigateActiveTab(target, settings.viewMode)
         }
-        controller.cursorLayout?.attachSession(session)
+        controller.cursorLayout?.attachWebView(wv)
     }
 
     LaunchedEffect(currentUrl) {
@@ -452,115 +570,6 @@ fun BrowserApp(
         }
     }
 
-    DisposableEffect(tabManager) {
-        fun mergeQualitySources(incoming: List<ExternalQualitySource>) {
-            val currentList = controller.detectedQualitySources
-            val merged = buildList {
-                val seenKeys = HashSet<String>()
-                for (q in currentList) {
-                    if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
-                }
-                for (q in incoming) {
-                    if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
-                }
-            }
-            if (merged.size != currentList.size) {
-                controller.detectedQualitySources = merged
-                if (controller.isNativePlayerActive) {
-                    nativePlayerController.updateExternalQualitySources(merged)
-                }
-            }
-        }
-
-        GeckoEngineManager.onStreamDetected = { stream ->
-            val tabTitle = tabManager.getActiveTabState()?.title?.takeIf {
-                it.isNotBlank() && it != "New Tab"
-            }.orEmpty()
-            val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
-            val key = StreamUrlClassifier.deduplicationKey(enriched.url)
-
-            // If progressive quality URL includes an explicit height token, record it as a selectable quality option
-            val mimeLower = enriched.mimeType.orEmpty().lowercase()
-            if (!mimeLower.contains("mpegurl") && !mimeLower.contains("dash")) {
-                val inferredH = StreamUrlClassifier.inferHeightFromLabelOrUrl(null, enriched.url)
-                if (inferredH > 0) {
-                    val qLabel = if (inferredH >= 2160) "2160p 4K" else "${inferredH}p"
-                    mergeQualitySources(
-                        listOf(
-                            ExternalQualitySource(
-                                url = enriched.url,
-                                label = qLabel,
-                                height = inferredH,
-                                mimeType = enriched.mimeType,
-                                headers = enriched.headers
-                            )
-                        )
-                    )
-                }
-            }
-
-            if (controller.isAwaitingServerSwitch ||
-                StreamUrlClassifier.shouldReplacePrimaryStream(controller.lastDetectedStream, enriched)
-            ) {
-                controller.lastDetectedStream = enriched
-            }
-
-            val currentActiveKey = controller.activeNativeStream?.let {
-                StreamUrlClassifier.deduplicationKey(it.url)
-            }
-            if (controller.isAwaitingServerSwitch && key != currentActiveKey) {
-                val resumeMs = pendingSwitchStartPosMs
-                openNativePlayer(enriched, startPositionMs = resumeMs)
-            } else if (latestNativePlayerEnabled &&
-                !controller.isHomeScreen &&
-                !controller.isNativePlayerActive &&
-                !controller.hasAnyModalOpen &&
-                key !in controller.dismissedStreamKeys
-            ) {
-                openNativePlayer(controller.lastDetectedStream ?: enriched)
-            }
-        }
-
-        GeckoEngineManager.onSubtitleDetected = { track ->
-            val key = StreamUrlClassifier.deduplicationKey(track.url)
-            if (controller.detectedSubtitles.none { StreamUrlClassifier.deduplicationKey(it.url) == key }) {
-                val updated = controller.detectedSubtitles + track
-                controller.detectedSubtitles = updated
-                if (controller.isNativePlayerActive) {
-                    nativePlayerController.updateExternalSubtitles(updated)
-                }
-            }
-        }
-
-        GeckoEngineManager.onQualitySourcesDetected = { sources ->
-            mergeQualitySources(sources)
-        }
-
-        GeckoEngineManager.onPageOptionsDetected = { incoming ->
-            val prev = controller.webMediaOptions
-            val validIncomingServers = if (incoming.servers.size >= 2) incoming.servers else emptyList()
-            val mergedServers = if (validIncomingServers.isNotEmpty()) {
-                validIncomingServers
-            } else {
-                prev.servers
-            }
-            controller.webMediaOptions = WebPageMediaOptions(
-                servers = mergedServers,
-                hasPrevEpisode = incoming.hasPrevEpisode || prev.hasPrevEpisode,
-                hasNextEpisode = incoming.hasNextEpisode || prev.hasNextEpisode,
-                prevLabel = if (incoming.hasPrevEpisode) incoming.prevLabel else prev.prevLabel,
-                nextLabel = if (incoming.hasNextEpisode) incoming.nextLabel else prev.nextLabel
-            )
-        }
-
-        onDispose {
-            GeckoEngineManager.onStreamDetected = null
-            GeckoEngineManager.onSubtitleDetected = null
-            GeckoEngineManager.onQualitySourcesDetected = null
-            GeckoEngineManager.onPageOptionsDetected = null
-        }
-    }
-
     LaunchedEffect(pendingExternalUrl) {
         if (!pendingExternalUrl.isNullOrBlank()) {
             controller.pendingNewTab = true
@@ -569,12 +578,7 @@ fun BrowserApp(
         }
     }
 
-    // Re-sync Shields rules into background.js whenever disk filter lists finish loading/updating
-    LaunchedEffect(adblockStats) {
-        GeckoEngineManager.notifyRulesReloaded()
-    }
-
-    // Keep screen on and hide system bars during fullscreen video playback (GeckoView or Native ExoPlayer)
+    // Keep screen on and hide system bars during fullscreen video playback (WebView or Native ExoPlayer)
     val isAnyFullscreenVideo = controller.isVideoFullscreen || controller.isNativePlayerActive
     LaunchedEffect(isAnyFullscreenVideo) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
@@ -590,44 +594,51 @@ fun BrowserApp(
         }
     }
 
-    val allowGeckoFocus = !controller.isHomeScreen &&
+    val allowWebFocus = !controller.isHomeScreen &&
         !controller.showOverlay &&
         !controller.hasAnyModalOpen &&
         !controller.isVideoFullscreen &&
         !controller.isNativePlayerActive
 
-    val showVirtualCursor = !controller.isNativePlayerActive && (allowGeckoFocus || controller.isVideoFullscreen)
-
     LaunchedEffect(
-        showVirtualCursor,
-        allowGeckoFocus,
+        allowWebFocus,
         controller.isHomeScreen,
         controller.isVideoFullscreen,
         controller.isNativePlayerActive
     ) {
         controller.cursorLayout?.let { cl ->
-            cl.isVideoFullscreen = controller.isVideoFullscreen
-            cl.setCursorEnabled(showVirtualCursor)
+            cl.setCursorEnabled(allowWebFocus)
             syncCursorLayoutFocus(
                 cl = cl,
-                allowGeckoFocus = !controller.isNativePlayerActive && (allowGeckoFocus || controller.isVideoFullscreen),
-                hideForNativePlayer = controller.isNativePlayerActive
+                allowWebFocus = allowWebFocus,
+                hideForNativeOrFullscreen = controller.isNativePlayerActive || controller.isVideoFullscreen
             )
         }
     }
 
-    // Sync Shields, scriptlets, and webpage boost live to GeckoRuntime + built-in Shields extension
+    // Sync Brave / uBlock / Webpage Boost live to active tabs & rule engine
     LaunchedEffect(
         settings.adblockEnabled,
-        settings.scriptletsEnabled,
+        settings.braveAdblockEnabled,
+        settings.ublockAdblockEnabled,
         settings.webpageBoostEnabled
     ) {
-        GeckoEngineManager.updateSettings(
-            adblockEnabled = settings.adblockEnabled,
-            scriptletsEnabled = settings.scriptletsEnabled,
-            webpageBoostEnabled = settings.webpageBoostEnabled
-        )
-        tabManager.applyShieldsToAll(settings.adblockEnabled)
+        val presetsChanged = settings.braveAdblockEnabled != appliedBraveEnabled ||
+            settings.ublockAdblockEnabled != appliedUblockEnabled
+        if (presetsChanged) {
+            appliedBraveEnabled = settings.braveAdblockEnabled
+            appliedUblockEnabled = settings.ublockAdblockEnabled
+            adblockEngine.reloadFromDiskAsync(
+                braveEnabled = settings.braveAdblockEnabled,
+                ublockEnabled = settings.ublockAdblockEnabled
+            ) {
+                scope.launch(Dispatchers.Main) {
+                    tabManager.applyLiveSettingsToAll()
+                }
+            }
+        } else {
+            tabManager.applyLiveSettingsToAll()
+        }
     }
 
     LaunchedEffect(settings.viewMode) {
@@ -640,7 +651,7 @@ fun BrowserApp(
             if (!controller.isHomeScreen && currentUrl.isNotBlank()) {
                 val adapted = UrlUtils.adaptUrlForViewMode(currentUrl, settings.viewMode)
                 if (adapted != currentUrl) {
-                    tabManager.getActiveSession()?.loadUri(adapted)
+                    tabManager.getActiveWebView()?.loadUrl(adapted)
                 }
             }
         }
@@ -649,7 +660,7 @@ fun BrowserApp(
     DisposableEffect(Unit) {
         onDispose {
             nativePlayerController.release(controller.nativePlayerHost)
-            tabManager.closeAllSessions()
+            tabManager.closeAllTabs()
         }
     }
 
@@ -661,15 +672,16 @@ fun BrowserApp(
         !controller.showAddFavorite &&
         controller.editingFavorite == null
     val isSettingsActive = controller.showSettings && !controller.showQrModal
+    val effectiveAdblockOn = settings.adblockEnabled &&
+        (settings.braveAdblockEnabled || settings.ublockAdblockEnabled)
 
     ObsidianTheme(speedMode = settings.speedMode) {
-        // Transparent root Box so the native GeckoVirtualCursorLayout underneath stays 100% visible
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onFocusChanged { rootHasFocus = it.hasFocus }
                 .onPreviewKeyEvent { ev ->
-                    if (!allowGeckoFocus &&
+                    if (!allowWebFocus &&
                         !controller.isVideoFullscreen &&
                         !rootHasFocus &&
                         ev.type == KeyEventType.KeyDown &&
@@ -687,7 +699,7 @@ fun BrowserApp(
                     }
                 }
         ) {
-            // Native 4K Hardware Player HUD (mounts transparently over PlayerView SurfaceView)
+            // Native 4K Hardware Player HUD
             if (controller.isNativePlayerActive) {
                 NativeVideoPlayerOverlay(
                     uiState = nativePlayerState,
@@ -731,7 +743,7 @@ fun BrowserApp(
                 }
             }
 
-            // Floating switch pill to open Native 4K Hardware Player anytime a stream is detected
+            // Floating pill to open Native 4K Hardware Player anytime a stream is detected
             val detectedForPill = controller.lastDetectedStream
             val showFloating4kPill = detectedForPill != null &&
                 !controller.isHomeScreen &&
@@ -794,7 +806,7 @@ fun BrowserApp(
                 }
             }
 
-            // Minimal Home Screen (opaque bg inside HomeScreen covers GeckoView only when on Home)
+            // Minimal Home Screen
             AnimatedVisibility(
                 visible = controller.isHomeScreen,
                 enter = speedEnter(settings.speedMode),
@@ -805,7 +817,7 @@ fun BrowserApp(
                     focusRecoveryTick = controller.focusRecoveryTick,
                     favorites = favorites,
                     searchEngine = settings.searchEngine,
-                    adblockEnabled = settings.adblockEnabled,
+                    adblockEnabled = effectiveAdblockOn,
                     adblockStats = adblockStats,
                     onNavigate = ::navigateTo,
                     onOpenFavoritesMenu = { controller.showFavoritesModal = true },
@@ -838,7 +850,7 @@ fun BrowserApp(
                     isLoading = isLoading,
                     isFavorite = favoritesRepo.isFavorite(currentUrl),
                     viewMode = settings.viewMode,
-                    adblockEnabled = settings.adblockEnabled,
+                    adblockEnabled = effectiveAdblockOn,
                     pageBlockedCount = pageBlockedCount,
                     hasDetectedStream = controller.lastDetectedStream != null,
                     onOpenNativePlayer = {
@@ -846,14 +858,14 @@ fun BrowserApp(
                     },
                     onSelectTab = { tabId ->
                         controller.pendingNewTab = false
-                        val session = tabManager.selectTab(tabId)
-                        controller.cursorLayout?.attachSession(session)
+                        val wv = tabManager.selectTab(tabId)
+                        controller.cursorLayout?.attachWebView(wv)
                         controller.showOverlay = false
                     },
                     onCloseTab = { tabId ->
-                        val nextSession = tabManager.closeTab(tabId)
-                        controller.cursorLayout?.attachSession(nextSession)
-                        if (nextSession == null) {
+                        val nextWv = tabManager.closeTab(tabId)
+                        controller.cursorLayout?.attachWebView(nextWv)
+                        if (nextWv == null) {
                             controller.showOverlay = false
                             controller.isHomeScreen = true
                         }
@@ -864,18 +876,18 @@ fun BrowserApp(
                         controller.isHomeScreen = true
                     },
                     onBack = {
-                        tabManager.getActiveSession()?.let { s ->
-                            if (canGoBack) s.goBack()
+                        tabManager.getActiveWebView()?.let { wv ->
+                            if (canGoBack) wv.goBack()
                         }
                     },
                     onForward = {
-                        tabManager.getActiveSession()?.let { s ->
-                            if (canGoForward) s.goForward()
+                        tabManager.getActiveWebView()?.let { wv ->
+                            if (canGoForward) wv.goForward()
                         }
                     },
                     onReloadOrStop = {
-                        tabManager.getActiveSession()?.let { s ->
-                            if (isLoading) s.stop() else s.reload()
+                        tabManager.getActiveWebView()?.let { wv ->
+                            if (isLoading) wv.stopLoading() else wv.reload()
                         }
                     },
                     onHome = {
@@ -938,46 +950,47 @@ fun BrowserApp(
                     onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
                     onClearBrowsingData = {
-                        GeckoEngineManager.clearBrowsingData()
+                        tabManager.clearBrowsingData()
                     },
                     onToggleAdblock = { settingsRepo.setAdblockEnabled(it) },
-                    onToggleScriptlets = { settingsRepo.setScriptletsEnabled(it) },
+                    onToggleBraveAdblock = { settingsRepo.setBraveAdblockEnabled(it) },
+                    onToggleUblockAdblock = { settingsRepo.setUblockAdblockEnabled(it) },
                     onUpdateAllLists = { triggerListUpdate() },
-                    onAddBraveLists = {
-                        val added = adblockRepo.addRecommendedBraveLists()
-                        adblockEngine.reloadFromDiskAsync {
-                            GeckoEngineManager.notifyRulesReloaded()
-                        }
-                        updateStatusMessage = if (added > 0) {
-                            "Added/enabled $added Brave/uBlock list(s). Syncing..."
-                        } else {
-                            "Brave/uBlock lists already active. Syncing..."
-                        }
-                        triggerListUpdate()
-                    },
                     onToggleList = { id ->
                         adblockRepo.toggleList(id)
-                        adblockEngine.reloadFromDiskAsync {
-                            GeckoEngineManager.notifyRulesReloaded()
+                        adblockEngine.reloadFromDiskAsync(
+                            braveEnabled = settings.braveAdblockEnabled,
+                            ublockEnabled = settings.ublockAdblockEnabled
+                        ) {
+                            scope.launch(Dispatchers.Main) { tabManager.applyLiveSettingsToAll() }
                         }
                     },
                     onRemoveList = { id ->
                         adblockRepo.removeList(id)
-                        adblockEngine.reloadFromDiskAsync {
-                            GeckoEngineManager.notifyRulesReloaded()
+                        adblockEngine.reloadFromDiskAsync(
+                            braveEnabled = settings.braveAdblockEnabled,
+                            ublockEnabled = settings.ublockAdblockEnabled
+                        ) {
+                            scope.launch(Dispatchers.Main) { tabManager.applyLiveSettingsToAll() }
                         }
                     },
                     onPasteRulesOrUrls = { raw ->
                         val (urlsAdded, rulesAdded) = adblockRepo.appendPastedInput(raw)
-                        adblockEngine.reloadFromDiskAsync {
-                            GeckoEngineManager.notifyRulesReloaded()
+                        adblockEngine.reloadFromDiskAsync(
+                            braveEnabled = settings.braveAdblockEnabled,
+                            ublockEnabled = settings.ublockAdblockEnabled
+                        ) {
+                            scope.launch(Dispatchers.Main) { tabManager.applyLiveSettingsToAll() }
                         }
                         updateStatusMessage = "Added $urlsAdded list URL(s) and $rulesAdded rule line(s)."
                     },
                     onSaveCustomRules = { rules ->
                         adblockRepo.saveCustomRules(rules)
-                        adblockEngine.reloadFromDiskAsync {
-                            GeckoEngineManager.notifyRulesReloaded()
+                        adblockEngine.reloadFromDiskAsync(
+                            braveEnabled = settings.braveAdblockEnabled,
+                            ublockEnabled = settings.ublockAdblockEnabled
+                        ) {
+                            scope.launch(Dispatchers.Main) { tabManager.applyLiveSettingsToAll() }
                         }
                     },
                     onOpenQrImport = { controller.showQrModal = true },
@@ -1020,8 +1033,11 @@ fun BrowserApp(
                     onApplyPayload = { payload ->
                         adblockRepo.replaceListsAndCustomRules(payload.lists, payload.customRules)
                         favoritesRepo.replaceAll(payload.favorites)
-                        adblockEngine.reloadFromDiskAsync {
-                            GeckoEngineManager.notifyRulesReloaded()
+                        adblockEngine.reloadFromDiskAsync(
+                            braveEnabled = settings.braveAdblockEnabled,
+                            ublockEnabled = settings.ublockAdblockEnabled
+                        ) {
+                            scope.launch(Dispatchers.Main) { tabManager.applyLiveSettingsToAll() }
                         }
                     },
                     onDismiss = { controller.showQrModal = false }
@@ -1032,16 +1048,15 @@ fun BrowserApp(
 }
 
 private fun syncCursorLayoutFocus(
-    cl: GeckoVirtualCursorLayout,
-    allowGeckoFocus: Boolean,
-    hideForNativePlayer: Boolean
+    cl: WebViewVirtualCursorLayout,
+    allowWebFocus: Boolean,
+    hideForNativeOrFullscreen: Boolean
 ) {
-    // Keep GeckoView visible during normal browsing; hide while native SurfaceView player owns the screen
-    val desiredVisibility = if (hideForNativePlayer) View.GONE else View.VISIBLE
+    val desiredVisibility = if (hideForNativeOrFullscreen) View.GONE else View.VISIBLE
     if (cl.visibility != desiredVisibility) {
         cl.visibility = desiredVisibility
     }
-    val targetDesc = if (allowGeckoFocus) {
+    val targetDesc = if (allowWebFocus) {
         ViewGroup.FOCUS_AFTER_DESCENDANTS
     } else {
         ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -1049,13 +1064,16 @@ private fun syncCursorLayoutFocus(
     if (cl.descendantFocusability != targetDesc) {
         cl.descendantFocusability = targetDesc
     }
-    if (cl.geckoView.isFocusable != allowGeckoFocus) {
-        cl.geckoView.isFocusable = allowGeckoFocus
-    }
-    if (cl.geckoView.isFocusableInTouchMode != allowGeckoFocus) {
-        cl.geckoView.isFocusableInTouchMode = allowGeckoFocus
-    }
-    if (!allowGeckoFocus && cl.geckoView.hasFocus()) {
-        cl.geckoView.clearFocus()
+    val wv = cl.activeWebView
+    if (wv != null) {
+        if (wv.isFocusable != allowWebFocus) {
+            wv.isFocusable = allowWebFocus
+        }
+        if (wv.isFocusableInTouchMode != allowWebFocus) {
+            wv.isFocusableInTouchMode = allowWebFocus
+        }
+        if (!allowWebFocus && wv.hasFocus()) {
+            wv.clearFocus()
+        }
     }
 }

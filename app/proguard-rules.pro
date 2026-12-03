@@ -11,11 +11,9 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Keep Mozilla GeckoView JNI and public API classes
--keep class org.mozilla.gecko.** { *; }
--keep class org.mozilla.geckoview.** { *; }
--dontwarn org.mozilla.gecko.**
--dontwarn org.mozilla.geckoview.**
+# Keep AndroidX WebKit classes
+-keep class androidx.webkit.** { *; }
+-dontwarn androidx.webkit.**
 
 # Keep AndroidX Media3 (ExoPlayer) classes
 -keep class androidx.media3.** { *; }

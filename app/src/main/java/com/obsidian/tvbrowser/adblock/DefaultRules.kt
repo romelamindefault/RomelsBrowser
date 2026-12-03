@@ -2,43 +2,25 @@ package com.obsidian.tvbrowser.adblock
 
 object DefaultRules {
 
-    fun defaultFilterLists(): List<FilterListEntry> = listOf(
+    fun bravePresetLists(): List<FilterListEntry> = listOf(
         FilterListEntry(
-            id = "ublock-filters",
-            name = "uBlock Filters (Video & Ad Defusal)",
-            url = "https://ublockorigin.github.io/uAssets/filters/filters.txt",
-            enabled = true
-        ),
-        FilterListEntry(
-            id = "ublock-quick-fixes",
-            name = "uBlock Quick Fixes",
-            url = "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
-            enabled = true
-        ),
-        FilterListEntry(
-            id = "easylist",
+            id = "brave-easylist",
             name = "EasyList",
             url = "https://easylist.to/easylist/easylist.txt",
             enabled = true
         ),
         FilterListEntry(
-            id = "peter-lowe",
+            id = "brave-peter-lowe",
             name = "Peter Lowe's Ad & Tracker List",
             url = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
-            enabled = true
-        ),
-        FilterListEntry(
-            id = "oisd-small",
-            name = "OISD Small",
-            url = "https://small.oisd.nl/",
             enabled = true
         )
     )
 
-    fun braveRecommendedLists(): List<FilterListEntry> = listOf(
+    fun ublockPresetLists(): List<FilterListEntry> = listOf(
         FilterListEntry(
             id = "ublock-filters",
-            name = "uBlock Filters (Video & Ad Defusal)",
+            name = "uBlock Filters",
             url = "https://ublockorigin.github.io/uAssets/filters/filters.txt",
             enabled = true
         ),
@@ -47,31 +29,22 @@ object DefaultRules {
             name = "uBlock Quick Fixes",
             url = "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
             enabled = true
-        ),
-        FilterListEntry(
-            id = "easylist",
-            name = "EasyList",
-            url = "https://easylist.to/easylist/easylist.txt",
-            enabled = true
-        ),
-        FilterListEntry(
-            id = "peter-lowe",
-            name = "Peter Lowe's Ad & Tracker List",
-            url = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
-            enabled = true
         )
+    )
+
+    val BUILT_IN_PRESET_URLS: Set<String> = setOf(
+        "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+        "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+        "https://easylist.to/easylist/easylist.txt",
+        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+        "https://small.oisd.nl/"
     )
 
     /**
-     * Compact built-in baseline rules active immediately out of the box before first network sync.
+     * Brave Shields built-in domain, tracker, and banner baseline active immediately out of the box.
      */
     val BUILTIN_BASELINE_RULES: String = """
-        ! Obsidian built-in baseline ad, tracker & video-ad protection
-        ||imasdk.googleapis.com/js/sdkloader/ima3^${'$'}redirect=google-ima.js
-        ||pagead2.googlesyndication.com/pagead/js/adsbygoogle.js^${'$'}redirect=adsbygoogle.js
-        ||pubads.g.doubleclick.net/gampad/ads^${'$'}redirect=vast
-        */vast.xml${'$'}redirect=vast
-        */vmap.xml${'$'}redirect=vast
+        ! Brave Shields built-in baseline ad & tracker protection
         ||doubleclick.net^
         ||googlesyndication.com^
         ||googleadservices.com^
@@ -97,9 +70,6 @@ object DefaultRules {
         ||quantserve.com^
         ||moatads.com^
         ||adsafeprotected.com^
-        ||popads.net^
-        ||popcash.net^
-        ||propellerads.com^
         ||revcontent.com^
         ||mgid.com^
         ||zedo.com^
@@ -111,6 +81,26 @@ object DefaultRules {
         ||segment.io^
         ||amplitude.com^
         ||clarity.ms^
+        ##.adsbygoogle
+        ##ins.adsbygoogle
+        ##.ad-banner
+        ##.ad-container
+        ##.sponsored-content
+    """.trimIndent()
+
+    /**
+     * uBlock Origin built-in video-ad, VAST/IMA defusal, and streaming pop-under baseline rules.
+     */
+    val UBLOCK_BUILTIN_RULES: String = """
+        ! uBlock Origin built-in video-ad, VAST/IMA & pop-up defusal baseline
+        ||imasdk.googleapis.com/js/sdkloader/ima3^${'$'}redirect=google-ima.js
+        ||pagead2.googlesyndication.com/pagead/js/adsbygoogle.js^${'$'}redirect=adsbygoogle.js
+        ||pubads.g.doubleclick.net/gampad/ads^${'$'}redirect=vast
+        */vast.xml${'$'}redirect=vast
+        */vmap.xml${'$'}redirect=vast
+        ||popads.net^
+        ||popcash.net^
+        ||propellerads.com^
         ||exoclick.com^
         ||exosrv.com^
         ||trafficjunky.net^
@@ -130,11 +120,10 @@ object DefaultRules {
         ||springserve.com^
         ||vdo.ai^
         ||primis.tech^
-        ##.adsbygoogle
-        ##ins.adsbygoogle
-        ##.ad-banner
-        ##.ad-container
-        ##.sponsored-content
+        ||youtube.com/pagead/
+        ||youtube.com/api/stats/ads^
+        ||youtube.com/ptracking^
+        ||youtube.com/get_midroll_info^
         ##.video-ads
         ##.ytp-ad-module
         ##.ytp-ad-overlay-container

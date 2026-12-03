@@ -72,6 +72,7 @@ data class BrowserSettings(
     val searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO,
     val viewMode: BrowserViewMode = BrowserViewMode.DESKTOP,
     val adblockEnabled: Boolean = true,
-    val scriptletsEnabled: Boolean = true,
-    val nativePlayerEnabled: Boolean = false
+    val braveAdblockEnabled: Boolean = true,
+    val ublockAdblockEnabled: Boolean = true,
+    val nativePlayerEnabled: Boolean = true
 )

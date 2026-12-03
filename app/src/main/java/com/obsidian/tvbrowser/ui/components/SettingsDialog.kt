@@ -73,9 +73,9 @@ fun SettingsDialog(
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onClearBrowsingData: () -> Unit,
     onToggleAdblock: (Boolean) -> Unit,
-    onToggleScriptlets: (Boolean) -> Unit,
+    onToggleBraveAdblock: (Boolean) -> Unit,
+    onToggleUblockAdblock: (Boolean) -> Unit,
     onUpdateAllLists: () -> Unit,
-    onAddBraveLists: () -> Unit,
     onToggleList: (String) -> Unit,
     onRemoveList: (String) -> Unit,
     onPasteRulesOrUrls: (String) -> Unit,
@@ -213,7 +213,8 @@ fun SettingsDialog(
 
                 1 -> AdblockerTab(
                     adblockEnabled = settings.adblockEnabled,
-                    scriptletsEnabled = settings.scriptletsEnabled,
+                    braveAdblockEnabled = settings.braveAdblockEnabled,
+                    ublockAdblockEnabled = settings.ublockAdblockEnabled,
                     stats = adblockStats,
                     totalBlockedSession = totalBlockedSession,
                     filterLists = filterLists,
@@ -224,9 +225,9 @@ fun SettingsDialog(
                     firstItemFocus = contentFirstFocus,
                     tabBarFocus = tab1Focus,
                     onToggleAdblock = onToggleAdblock,
-                    onToggleScriptlets = onToggleScriptlets,
+                    onToggleBraveAdblock = onToggleBraveAdblock,
+                    onToggleUblockAdblock = onToggleUblockAdblock,
                     onUpdateAllLists = onUpdateAllLists,
-                    onAddBraveLists = onAddBraveLists,
                     onToggleList = onToggleList,
                     onRemoveList = onRemoveList,
                     onPasteRulesOrUrls = onPasteRulesOrUrls,
@@ -351,8 +352,8 @@ private fun GeneralAndSpeedTab(
         )
 
         ToggleRow(
-            title = "Auto-Open Native 4K Player (ExoPlayer)",
-            subtitle = "OFF (default): starts in embedded player with a floating 4K Player button. ON: auto-opens streams.",
+            title = "AnantPlay Auto-Open 4K Player",
+            subtitle = "ON (default): opens streaming videos in the 4K hardware ExoPlayer automatically. OFF: use floating 4K Player pill.",
             checked = settings.nativePlayerEnabled,
             focusScale = focusScale,
             onClick = { onToggleNativePlayer(!settings.nativePlayerEnabled) }
@@ -467,7 +468,7 @@ private fun GeneralAndSpeedTab(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = if (clearedNotice) "GeckoView cache, cookies & history cleared" else "Clear GeckoView cache, cookies, site data & history",
+                    text = if (clearedNotice) "WebView cache, cookies & history cleared" else "Clear WebView cache, cookies, site data & history",
                     color = if (clearedNotice) ObsidianColors.ShieldGreen else ObsidianColors.TextMuted,
                     fontSize = 12.sp
                 )
@@ -489,7 +490,8 @@ private fun GeneralAndSpeedTab(
 @Composable
 private fun AdblockerTab(
     adblockEnabled: Boolean,
-    scriptletsEnabled: Boolean,
+    braveAdblockEnabled: Boolean,
+    ublockAdblockEnabled: Boolean,
     stats: AdblockStats,
     totalBlockedSession: Int,
     filterLists: List<FilterListEntry>,
@@ -500,9 +502,9 @@ private fun AdblockerTab(
     firstItemFocus: FocusRequester,
     tabBarFocus: FocusRequester,
     onToggleAdblock: (Boolean) -> Unit,
-    onToggleScriptlets: (Boolean) -> Unit,
+    onToggleBraveAdblock: (Boolean) -> Unit,
+    onToggleUblockAdblock: (Boolean) -> Unit,
     onUpdateAllLists: () -> Unit,
-    onAddBraveLists: () -> Unit,
     onToggleList: (String) -> Unit,
     onRemoveList: (String) -> Unit,
     onPasteRulesOrUrls: (String) -> Unit,
@@ -524,31 +526,45 @@ private fun AdblockerTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        item(key = "toggle_adblock") {
+        item(key = "toggle_brave") {
             ToggleRow(
-                title = "Brave-Style Shields (GeckoView + Adblock)",
-                subtitle = "${stats.domainRuleCount} domains · ${stats.patternRuleCount} patterns · ${stats.cosmeticSelectorCount} selectors · $totalBlockedSession blocked this session",
-                checked = adblockEnabled,
+                title = "Brave Shields",
+                subtitle = "Built-in EasyList + Peter Lowe ad & tracker protection",
+                checked = braveAdblockEnabled && adblockEnabled,
                 focusScale = focusScale,
                 modifier = Modifier
                     .focusRequester(firstItemFocus)
                     .onFocusChanged { if (it.hasFocus) onRememberFocus(firstItemFocus) }
                     .focusProperties { up = tabBarFocus },
-                onClick = { onToggleAdblock(!adblockEnabled) }
+                onClick = {
+                    val next = !(braveAdblockEnabled && adblockEnabled)
+                    if (next && !adblockEnabled) onToggleAdblock(true)
+                    onToggleBraveAdblock(next)
+                }
             )
         }
 
-        item(key = "toggle_scriptlets") {
+        item(key = "toggle_ublock") {
             ToggleRow(
-                title = "Video Ad Scriptlets",
-                subtitle = "Blocks YouTube, VAST/IMA & pop-up video ads without breaking playback",
-                checked = scriptletsEnabled,
+                title = "uBlock Origin",
+                subtitle = "Built-in uBlock Filters, Quick Fixes & video ad/pop-up scriptlets",
+                checked = ublockAdblockEnabled && adblockEnabled,
                 focusScale = focusScale,
-                onClick = { onToggleScriptlets(!scriptletsEnabled) }
+                onClick = {
+                    val next = !(ublockAdblockEnabled && adblockEnabled)
+                    if (next && !adblockEnabled) onToggleAdblock(true)
+                    onToggleUblockAdblock(next)
+                }
             )
         }
 
         item(key = "actions_row") {
+            Text(
+                text = "${stats.domainRuleCount} domains · ${stats.patternRuleCount} patterns · ${stats.cosmeticSelectorCount} selectors · $totalBlockedSession blocked this session",
+                color = ObsidianColors.TextMuted,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -562,16 +578,10 @@ private fun AdblockerTab(
                     accent = true
                 )
                 TvActionButton(
-                    label = "Add Brave Lists",
-                    focusScale = focusScale,
-                    onClick = { if (!isUpdating) onAddBraveLists() },
-                    modifier = Modifier.weight(1f)
-                )
-                TvActionButton(
                     label = "QR Import",
                     focusScale = focusScale,
                     onClick = onOpenQrImport,
-                    modifier = Modifier.weight(0.85f)
+                    modifier = Modifier.weight(1f)
                 )
             }
             if (!updateStatusMessage.isNullOrBlank()) {
@@ -585,7 +595,17 @@ private fun AdblockerTab(
         }
 
         item(key = "lists_header") {
-            SectionTitle("Subscribed Filter Lists (${filterLists.size})")
+            SectionTitle("Custom Filter Lists (${filterLists.size})")
+        }
+
+        if (filterLists.isEmpty()) {
+            item(key = "lists_empty") {
+                Text(
+                    text = "No custom filter lists added yet. Paste a list URL below or use QR Import.",
+                    color = ObsidianColors.TextMuted,
+                    fontSize = 12.sp
+                )
+            }
         }
 
         items(filterLists, key = { it.id }) { entry ->
@@ -755,7 +775,7 @@ private fun RemoteControlsTab() {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
         ControlHintRow("OK / Center", "Click at cursor (opens keyboard in text fields)")
-        ControlHintRow("Fullscreen Video", "Hardware GeckoView player; cursor auto-hides after 2.5s (move D-pad to reveal controls)")
+        ControlHintRow("Fullscreen Video", "Hardware WebView / Media3 4K player; cursor auto-hides after 2.5s (move D-pad to reveal controls)")
         ControlHintRow("Native 4K Player", "Click floating '4K Player' pill (or in Menu bar); Left/Right skips 10s, Up/Down opens HUD, Back exits")
         ControlHintRow("Menu or Long-Press Back", "Toggle Brave Multi-Tab Bar & Shields overlay while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Multi-Tab & Shields Bar when scrolled to top")
