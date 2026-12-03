@@ -114,23 +114,38 @@ object WebViewScripts {
             "if(typeof window.__romelsAdblockEnabled==='undefined'){window.__romelsAdblockEnabled=true;}" +
             "if(window.__romelsAdSkipInstalled){return;}" +
             "window.__romelsAdSkipInstalled=true;" +
-            "var skipSel='.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.videoAdUiSkipButton,.ima-skip-button,.vjs-skip-button,[class*=\"skip-ad\"],[class*=\"skip_ad\"],[id*=\"skip-ad\"]';" +
-            "var overlaySel='.ytp-ad-overlay-container,.ytp-ad-message-container';" +
+            "var skipSel='.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-slot button,button[id^=\"skip-button\"],.ytp-ad-overlay-close-button,.videoAdUiSkipButton,.ima-skip-button,.vjs-skip-button,[class*=\"skip-ad\"],[class*=\"skip_ad\"],[id*=\"skip-ad\"]';" +
+            "var overlaySel='.ytp-ad-overlay-container,.ytp-ad-message-container,.ytp-ad-action-interstitial,.ytp-ad-player-overlay-instream-info';" +
             "setInterval(function(){" +
             "try{" +
             "if(!window.__romelsAdblockEnabled){return;}" +
             "var ovs=document.querySelectorAll(overlaySel);" +
             "for(var i=0;i<ovs.length;i++){ovs[i].style.display='none';}" +
+            "var mp=document.querySelector('#movie_player,.html5-video-player');" +
+            "if(mp){" +
+            "var mv=mp.querySelector('video');" +
+            "var adOn=mp.className&&(mp.className.indexOf('ad-showing')>=0||mp.className.indexOf('ad-interrupting')>=0);" +
+            "if(adOn){" +
+            "if(mv){" +
+            "if(typeof window.__romelsSavedMute==='undefined'){window.__romelsSavedMute=!!mv.muted;}" +
+            "if(!mv.muted){mv.muted=true;}" +
+            "if(mv.duration&&isFinite(mv.duration)&&mv.duration>0.2&&mv.currentTime<mv.duration-0.2){mv.currentTime=mv.duration-0.1;}" +
+            "}" +
+            "}else if(typeof window.__romelsSavedMute!=='undefined'){" +
+            "if(mv){mv.muted=!!window.__romelsSavedMute;}" +
+            "window.__romelsSavedMute=undefined;" +
+            "}" +
+            "}" +
             "var btns=document.querySelectorAll(skipSel);" +
             "for(var j=0;j<btns.length;j++){" +
             "var b=btns[j];" +
             "if(b&&!b.disabled){" +
             "var r=b.getBoundingClientRect();" +
-            "if(r&&r.width>0&&r.height>0){b.click();break;}" +
+            "if(r&&r.width>0&&r.height>0){b.click();}" +
             "}" +
             "}" +
             "}catch(e){}" +
-            "},850);" +
+            "},450);" +
             "}catch(e){}" +
             "})();"
 

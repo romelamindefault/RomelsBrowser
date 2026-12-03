@@ -12,18 +12,17 @@ import com.obsidian.tvbrowser.adblock.AdblockSurrogates
 import com.obsidian.tvbrowser.adblock.ScriptletEngine
 import com.obsidian.tvbrowser.adblock.SurrogateType
 import com.obsidian.tvbrowser.model.BrowserViewMode
-import com.obsidian.tvbrowser.player.DetectedStream
-import com.obsidian.tvbrowser.player.ExternalSubtitleTrack
-import com.obsidian.tvbrowser.player.StreamUrlClassifier
+import com.obsidian.tvbrowser.player.AnantSniffer
 
 /**
  * Unified WebViewClient providing:
  * 1. Synchronous Brave + uBlock + Custom ad/tracker/VAST blocking in [shouldInterceptRequest].
- * 2. AnantPlay-style cross-frame stream & subtitle URL interception with exact request headers + cookies.
- * 3. Strict-ES5 YouTube 4K hints, scriptlet injection, cosmetic CSS, and DOM media option scanning.
+ * 2. AnantPlay-style cross-frame stream & subtitle interception fed directly into [AnantSniffer].
+ * 3. Strict-ES5 YouTube 4K hints, scriptlet injection, cosmetic CSS, and video ad fast-forward skipping.
  */
 class AnantWebViewClient(
     private val adblockEngine: AdblockEngine,
+    private val sniffer: AnantSniffer,
     private val getViewMode: () -> BrowserViewMode,
     private val isAdblockEnabled: () -> Boolean,
     private val isUblockEnabled: () -> Boolean,
@@ -32,8 +31,7 @@ class AnantWebViewClient(
     private val onPageStartedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onPageFinishedCallback: (url: String, title: String?, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     private val onUrlUpdatedCallback: (url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit,
-    private val onStreamDetected: (DetectedStream) -> Unit,
-    private val onSubtitleDetected: (ExternalSubtitleTrack) -> Unit
+    private val onPageNavigatedForSession: (url: String) -> Unit
 ) : WebViewClient() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -99,59 +97,12 @@ class AnantWebViewClient(
             )
         }
 
-        // Sniff media & subtitle URLs across top frame and embedded iframes (YouTube excluded cleanly)
+        // Feed sub-frame & media requests into AnantPlay's exact Sniffer (YouTube excluded cleanly)
         if (!isMainFrame &&
             isTabActive() &&
             !ScriptletEngine.isYouTubeHost(pageHost)
         ) {
-            val streamCls = StreamUrlClassifier.classify(url)
-            if (streamCls != null) {
-                val pageUrl = currentPageUrl.orEmpty()
-                val title = currentPageTitle.orEmpty()
-                val headers = WebMediaBridge.buildPlaybackHeaders(
-                    mediaUrl = url,
-                    pageUrl = pageUrl,
-                    userAgent = getViewMode().userAgent,
-                    interceptedHeaders = req.requestHeaders
-                )
-                mainHandler.post {
-                    if (isTabActive()) {
-                        onStreamDetected(
-                            DetectedStream(
-                                url = url,
-                                mimeType = streamCls.mimeType,
-                                headers = headers,
-                                pageUrl = pageUrl,
-                                title = title
-                            )
-                        )
-                    }
-                }
-            } else {
-                val subCls = StreamUrlClassifier.classifySubtitle(url)
-                if (subCls != null) {
-                    val pageUrl = currentPageUrl.orEmpty()
-                    val headers = WebMediaBridge.buildPlaybackHeaders(
-                        mediaUrl = url,
-                        pageUrl = pageUrl,
-                        userAgent = getViewMode().userAgent,
-                        interceptedHeaders = req.requestHeaders
-                    )
-                    mainHandler.post {
-                        if (isTabActive()) {
-                            onSubtitleDetected(
-                                ExternalSubtitleTrack(
-                                    url = url,
-                                    label = subCls.inferredLabel,
-                                    language = subCls.inferredLang,
-                                    mimeType = subCls.mimeType,
-                                    headers = headers
-                                )
-                            )
-                        }
-                    }
-                }
-            }
+            sniffer.request(url, req.requestHeaders)
         }
 
         return super.shouldInterceptRequest(view, req)
@@ -164,6 +115,8 @@ class AnantWebViewClient(
         currentPageUrl = safeUrl
         currentPageTitle = null
         adblockEngine.resetPageBlockedCount()
+        sniffer.page(safeUrl)
+        onPageNavigatedForSession(safeUrl)
         onPageStartedCallback(
             safeUrl,
             view?.canGoBack() == true,
@@ -177,6 +130,8 @@ class AnantWebViewClient(
         val safeUrl = url ?: return
         currentPageHost = UrlUtils.extractHost(safeUrl)
         currentPageUrl = safeUrl
+        sniffer.page(safeUrl)
+        onPageNavigatedForSession(safeUrl)
         injectEarlyPageScripts(view, currentPageHost)
         onUrlUpdatedCallback(
             safeUrl,
@@ -196,16 +151,16 @@ class AnantWebViewClient(
         if (view != null) {
             injectEarlyPageScripts(view, host)
             applyDynamicPageConfig(view, host)
+            // Re-run scriptlet injection slightly after finish in case lazy SPA modules loaded
             mainHandler.postDelayed({
-                if (isTabActive()) {
-                    view.evaluateJavascript(WebViewScripts.TRIGGER_SCAN_CONTROLS_SCRIPT, null)
+                if (isTabActive() && isAdblockEnabled() && isUblockEnabled()) {
+                    val custom = adblockEngine.getScriptletsForHost(host)
+                    view.evaluateJavascript(
+                        ScriptletEngine.buildScriptletBundle(host, custom),
+                        null
+                    )
                 }
             }, 900L)
-            mainHandler.postDelayed({
-                if (isTabActive()) {
-                    view.evaluateJavascript(WebViewScripts.TRIGGER_SCAN_CONTROLS_SCRIPT, null)
-                }
-            }, 2800L)
         }
 
         onPageFinishedCallback(
@@ -238,6 +193,11 @@ class AnantWebViewClient(
             null
         )
         if (adblockOn && ublockOn) {
+            val custom = adblockEngine.getScriptletsForHost(host)
+            view.evaluateJavascript(
+                ScriptletEngine.buildScriptletBundle(host, custom),
+                null
+            )
             view.evaluateJavascript(WebViewScripts.AD_SKIP_HELPER_SCRIPT, null)
         }
     }
@@ -247,8 +207,14 @@ class AnantWebViewClient(
         view.evaluateJavascript(WebViewScripts.buildViewModeScript(getViewMode()), null)
         if (ScriptletEngine.isYouTubeHost(host)) {
             view.evaluateJavascript(WebViewScripts.YOUTUBE_4K_HINT_SCRIPT, null)
-        } else {
-            view.evaluateJavascript(WebViewScripts.ANANT_MEDIA_INSPECTOR_SCRIPT, null)
+        }
+        if (isAdblockEnabled() && isUblockEnabled()) {
+            val custom = adblockEngine.getScriptletsForHost(host)
+            view.evaluateJavascript(
+                ScriptletEngine.buildScriptletBundle(host, custom),
+                null
+            )
+            view.evaluateJavascript(WebViewScripts.AD_SKIP_HELPER_SCRIPT, null)
         }
         if (isWebpageBoostEnabled()) {
             view.evaluateJavascript(WebViewScripts.buildSpeedBoostScript(true), null)

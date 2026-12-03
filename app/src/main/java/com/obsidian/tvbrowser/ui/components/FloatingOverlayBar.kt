@@ -336,12 +336,12 @@ fun FloatingOverlayBar(
                         ) {
                             Icon(
                                 imageVector = ObsidianIcons.Play,
-                                contentDescription = "Open Native 4K Player",
+                                contentDescription = "Open AnantPlayer",
                                 tint = ObsidianColors.Accent,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "4K Player",
+                                text = "AnantPlayer",
                                 color = ObsidianColors.Accent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold

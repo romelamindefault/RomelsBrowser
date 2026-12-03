@@ -1,8 +1,8 @@
 package com.obsidian.tvbrowser.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.RectF
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -33,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -61,18 +60,10 @@ import com.obsidian.tvbrowser.browser.WebViewVirtualCursorLayout
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
 import com.obsidian.tvbrowser.model.Favorite
-import com.obsidian.tvbrowser.player.DetectedStream
-import com.obsidian.tvbrowser.player.ExternalQualitySource
-import com.obsidian.tvbrowser.player.ExternalSubtitleTrack
-import com.obsidian.tvbrowser.player.NativeVideoPlayerController
-import com.obsidian.tvbrowser.player.StreamUrlClassifier
-import com.obsidian.tvbrowser.player.WebPageMediaOptions
-import com.obsidian.tvbrowser.player.WebServerOption
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
 import com.obsidian.tvbrowser.ui.components.HomeScreen
-import com.obsidian.tvbrowser.ui.components.NativeVideoPlayerOverlay
 import com.obsidian.tvbrowser.ui.components.QrImportDialog
 import com.obsidian.tvbrowser.ui.components.SettingsDialog
 import com.obsidian.tvbrowser.ui.theme.ObsidianColors
@@ -83,7 +74,6 @@ import com.obsidian.tvbrowser.ui.theme.obsidianSurfaceColors
 import com.obsidian.tvbrowser.ui.theme.speedEnter
 import com.obsidian.tvbrowser.ui.theme.speedExit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,9 +81,7 @@ import kotlinx.coroutines.withContext
 class BrowserController {
     var cursorLayout: WebViewVirtualCursorLayout? = null
     var fullscreenVideoContainer: FrameLayout? = null
-    var nativePlayerHost: FrameLayout? = null
     var tabManager: WebViewTabManager? = null
-    var nativePlayerController: NativeVideoPlayerController? = null
 
     var isHomeScreen by mutableStateOf(true)
     var pendingNewTab by mutableStateOf(false)
@@ -105,20 +93,11 @@ class BrowserController {
     var showQrModal by mutableStateOf(false)
     var editingFavorite by mutableStateOf<Favorite?>(null)
     var isVideoFullscreen by mutableStateOf(false)
-    var activeNativeStream by mutableStateOf<DetectedStream?>(null)
-    var lastDetectedStream by mutableStateOf<DetectedStream?>(null)
-    var detectedSubtitles by mutableStateOf<List<ExternalSubtitleTrack>>(emptyList())
-    var detectedQualitySources by mutableStateOf<List<ExternalQualitySource>>(emptyList())
-    var webMediaOptions by mutableStateOf(WebPageMediaOptions())
-    var isAwaitingServerSwitch by mutableStateOf(false)
+    var hasDetectedStream by mutableStateOf(false)
+    var lastLaunchedStreamUrl: String? = null
 
     var activeTextExitCallback: (() -> Unit)? = null
-    var nativePlayerKeyHandler: ((KeyEvent) -> Boolean)? = null
     var focusRecoveryTick by mutableIntStateOf(0)
-    val dismissedStreamKeys = mutableSetOf<String>()
-
-    val isNativePlayerActive: Boolean
-        get() = activeNativeStream != null
 
     val hasAnyModalOpen: Boolean
         get() = showQrModal || showAddFavorite || editingFavorite != null || showSettings || showFavoritesModal
@@ -160,7 +139,8 @@ fun BrowserApp(
     adblockRepo: AdblockRepository,
     adblockEngine: AdblockEngine,
     pendingExternalUrl: String?,
-    onExternalUrlConsumed: () -> Unit
+    onExternalUrlConsumed: () -> Unit,
+    onLaunchAnantPlayer: (Intent, streamUrl: String) -> Unit
 ) {
     val context = LocalContext.current
     val settings by settingsRepo.settings.collectAsState()
@@ -187,174 +167,16 @@ fun BrowserApp(
     latestViewMode = settings.viewMode
     latestNativePlayerEnabled = settings.nativePlayerEnabled
 
-    val nativePlayerController = remember {
-        NativeVideoPlayerController(context).also { controller.nativePlayerController = it }
-    }
-    val nativePlayerState by nativePlayerController.uiState.collectAsState()
-
     var appliedViewMode by remember { mutableStateOf(settings.viewMode) }
+    var appliedAdblockEnabled by remember { mutableStateOf(settings.adblockEnabled) }
     var appliedBraveEnabled by remember { mutableStateOf(settings.braveAdblockEnabled) }
     var appliedUblockEnabled by remember { mutableStateOf(settings.ublockAdblockEnabled) }
     var rootHasFocus by remember { mutableStateOf(false) }
-    var lastBasePageUrl by remember { mutableStateOf("") }
-    var serverSwitchTimeoutJob by remember { mutableStateOf<Job?>(null) }
-    var pendingAutoOpenJob by remember { mutableStateOf<Job?>(null) }
-    var pendingSwitchStartPosMs by remember { mutableStateOf(0L) }
     var floatingPillBounds by remember { mutableStateOf<RectF?>(null) }
     var fullscreenPillVisible by remember { mutableStateOf(true) }
     var fullscreenPillActivityTick by remember { mutableIntStateOf(0) }
     var fullscreenClickInterceptor by remember { mutableStateOf<((Float, Float) -> Boolean)?>(null) }
     var fullscreenActivityNotifier by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    fun streamDismissKey(stream: DetectedStream): String =
-        stream.streamKey ?: StreamUrlClassifier.deduplicationKey(stream.url)
-
-    fun cancelServerSwitchTimeout() {
-        serverSwitchTimeoutJob?.cancel()
-        serverSwitchTimeoutJob = null
-        controller.isAwaitingServerSwitch = false
-        pendingSwitchStartPosMs = 0L
-        nativePlayerController.setSwitchingServer(null)
-    }
-
-    fun openNativePlayer(stream: DetectedStream, startPositionMs: Long = 0L) {
-        val host = controller.nativePlayerHost ?: return
-        pendingAutoOpenJob?.cancel()
-        pendingAutoOpenJob = null
-        val tabTitle = controller.tabManager?.getActiveTabState()?.title?.takeIf {
-            it.isNotBlank() && it != "New Tab"
-        }.orEmpty()
-        val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
-
-        cancelServerSwitchTimeout()
-        controller.tabManager?.pauseActiveMedia()
-        controller.tabManager?.scanActivePageControls()
-        controller.showOverlay = false
-        controller.showFavoritesModal = false
-        controller.showAddFavorite = false
-        controller.editingFavorite = null
-        controller.showSettings = false
-        controller.exitVideoFullscreen()
-        controller.fullscreenVideoContainer?.visibility = View.GONE
-        controller.cursorLayout?.visibility = View.GONE
-        host.visibility = View.VISIBLE
-        controller.activeNativeStream = enriched
-        nativePlayerController.attachAndPlay(
-            host = host,
-            stream = enriched,
-            externalSubtitles = controller.detectedSubtitles,
-            externalQualitySources = controller.detectedQualitySources,
-            startPositionMs = startPositionMs
-        )
-    }
-
-    fun mergeQualitySources(incoming: List<ExternalQualitySource>) {
-        val currentList = controller.detectedQualitySources
-        val merged = buildList {
-            val seenKeys = HashSet<String>()
-            for (q in currentList) {
-                if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
-            }
-            for (q in incoming) {
-                if (seenKeys.add(StreamUrlClassifier.deduplicationKey(q.url))) add(q)
-            }
-        }
-        if (merged.size != currentList.size) {
-            controller.detectedQualitySources = merged
-            if (controller.isNativePlayerActive) {
-                nativePlayerController.updateExternalQualitySources(merged)
-            }
-        }
-    }
-
-    fun handleStreamDetected(stream: DetectedStream) {
-        val tabTitle = controller.tabManager?.getActiveTabState()?.title?.takeIf {
-            it.isNotBlank() && it != "New Tab"
-        }.orEmpty()
-        val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
-        val key = streamDismissKey(enriched)
-
-        val mimeLower = enriched.mimeType.orEmpty().lowercase()
-        if (!mimeLower.contains("mpegurl") && !mimeLower.contains("dash")) {
-            val inferredH = StreamUrlClassifier.inferHeightFromLabelOrUrl(null, enriched.url)
-            if (inferredH > 0) {
-                val qLabel = if (inferredH >= 2160) "2160p 4K" else "${inferredH}p"
-                mergeQualitySources(
-                    listOf(
-                        ExternalQualitySource(
-                            url = enriched.url,
-                            label = qLabel,
-                            height = inferredH,
-                            mimeType = enriched.mimeType,
-                            headers = enriched.headers
-                        )
-                    )
-                )
-            }
-        }
-
-        if (controller.isAwaitingServerSwitch ||
-            StreamUrlClassifier.shouldReplacePrimaryStream(controller.lastDetectedStream, enriched)
-        ) {
-            controller.lastDetectedStream = enriched
-        }
-
-        val currentActiveKey = controller.activeNativeStream?.let { streamDismissKey(it) }
-        if (controller.isAwaitingServerSwitch && key != currentActiveKey) {
-            val resumeMs = pendingSwitchStartPosMs
-            openNativePlayer(enriched, startPositionMs = resumeMs)
-        } else if (latestNativePlayerEnabled &&
-            !controller.isHomeScreen &&
-            !controller.isNativePlayerActive &&
-            !controller.hasAnyModalOpen &&
-            key !in controller.dismissedStreamKeys
-        ) {
-            // 700ms debounced hand-off: let master.m3u8, subtitles & servers finish settling
-            controller.tabManager?.scanActivePageControls()
-            pendingAutoOpenJob?.cancel()
-            pendingAutoOpenJob = scope.launch {
-                delay(700L)
-                val target = controller.lastDetectedStream ?: enriched
-                val targetKey = streamDismissKey(target)
-                if (latestNativePlayerEnabled &&
-                    !controller.isHomeScreen &&
-                    !controller.isNativePlayerActive &&
-                    !controller.hasAnyModalOpen &&
-                    targetKey !in controller.dismissedStreamKeys
-                ) {
-                    openNativePlayer(target)
-                }
-            }
-        }
-    }
-
-    fun handleSubtitleDetected(track: ExternalSubtitleTrack) {
-        val key = StreamUrlClassifier.deduplicationKey(track.url)
-        if (controller.detectedSubtitles.none { StreamUrlClassifier.deduplicationKey(it.url) == key }) {
-            val updated = controller.detectedSubtitles + track
-            controller.detectedSubtitles = updated
-            if (controller.isNativePlayerActive) {
-                nativePlayerController.updateExternalSubtitles(updated)
-            }
-        }
-    }
-
-    fun handlePageOptionsDetected(incoming: WebPageMediaOptions) {
-        val prev = controller.webMediaOptions
-        val validIncomingServers = if (incoming.servers.size >= 2) incoming.servers else emptyList()
-        val mergedServers = if (validIncomingServers.isNotEmpty()) {
-            validIncomingServers
-        } else {
-            prev.servers
-        }
-        controller.webMediaOptions = WebPageMediaOptions(
-            servers = mergedServers,
-            hasPrevEpisode = incoming.hasPrevEpisode || prev.hasPrevEpisode,
-            hasNextEpisode = incoming.hasNextEpisode || prev.hasNextEpisode,
-            prevLabel = if (incoming.hasPrevEpisode) incoming.prevLabel else prev.prevLabel,
-            nextLabel = if (incoming.hasNextEpisode) incoming.nextLabel else prev.nextLabel
-        )
-    }
 
     val fullscreenContainer = controller.fullscreenVideoContainer ?: remember { FrameLayout(context) }
     val tabManager = remember(fullscreenContainer) {
@@ -368,6 +190,8 @@ fun BrowserApp(
             },
             getUblockEnabled = { latestUblockEnabled },
             getWebpageBoostEnabled = { latestWebpageBoostEnabled },
+            getNativePlayerEnabled = { latestNativePlayerEnabled },
+            isBrowsingAllowedForAutoOpen = { !controller.isHomeScreen && !controller.hasAnyModalOpen },
             onActiveWebViewChanged = { wv ->
                 controller.cursorLayout?.attachWebView(wv)
             },
@@ -376,14 +200,20 @@ fun BrowserApp(
             },
             getOnInterceptCursorClick = { fullscreenClickInterceptor },
             getOnFullscreenUserActivity = { fullscreenActivityNotifier },
-            onStreamDetected = { handleStreamDetected(it) },
-            onSubtitleDetected = { handleSubtitleDetected(it) },
-            onQualitySourcesDetected = { mergeQualitySources(it) },
-            onPageOptionsDetected = { handlePageOptionsDetected(it) }
+            onStreamAvailableChanged = { hasStream, _ ->
+                controller.hasDetectedStream = hasStream
+            },
+            onLaunchAnantPlayer = { intent, streamUrl ->
+                controller.showOverlay = false
+                controller.showFavoritesModal = false
+                controller.showAddFavorite = false
+                controller.editingFavorite = null
+                controller.showSettings = false
+                onLaunchAnantPlayer(intent, streamUrl)
+            }
         ).also { controller.tabManager = it }
     }
 
-    // Wire native WebViewVirtualCursorLayout callbacks once mounted in MainActivity
     LaunchedEffect(controller.cursorLayout, tabManager) {
         val cl = controller.cursorLayout ?: return@LaunchedEffect
         cl.onTopEdgeSummon = {
@@ -441,69 +271,13 @@ fun BrowserApp(
         }
     }
 
-    fun switchWebServer(option: WebServerOption) {
-        cancelServerSwitchTimeout()
-        pendingSwitchStartPosMs = nativePlayerState.positionMs.coerceAtLeast(0L)
-        controller.isAwaitingServerSwitch = true
-        nativePlayerController.setSwitchingServer(option.label)
-        controller.webMediaOptions = controller.webMediaOptions.copy(
-            servers = controller.webMediaOptions.servers.map {
-                it.copy(isActive = it.id == option.id)
-            }
-        )
-        tabManager.clickActiveServer(option.id)
-
-        serverSwitchTimeoutJob = scope.launch {
-            delay(12_000L)
-            if (controller.isAwaitingServerSwitch) {
-                cancelServerSwitchTimeout()
-            }
-        }
-    }
-
-    fun switchWebEpisode(direction: String) {
-        val label = if (direction == "prev") controller.webMediaOptions.prevLabel else controller.webMediaOptions.nextLabel
-        cancelServerSwitchTimeout()
-        pendingSwitchStartPosMs = 0L
-        controller.isAwaitingServerSwitch = true
-        controller.detectedSubtitles = emptyList()
-        controller.detectedQualitySources = emptyList()
-        controller.dismissedStreamKeys.clear()
-        nativePlayerController.setSwitchingServer(label)
-        tabManager.clickActiveEpisode(direction)
-
-        serverSwitchTimeoutJob = scope.launch {
-            delay(12_000L)
-            if (controller.isAwaitingServerSwitch) {
-                cancelServerSwitchTimeout()
-            }
-        }
-    }
-
-    fun closeNativePlayer(markDismissed: Boolean = true) {
-        cancelServerSwitchTimeout()
-        val current = controller.activeNativeStream
-        if (current == null && controller.nativePlayerHost?.visibility != View.VISIBLE) {
-            return
-        }
-        if (markDismissed && current != null) {
-            controller.dismissedStreamKeys += streamDismissKey(current)
-        }
-        nativePlayerController.release(controller.nativePlayerHost)
-        controller.activeNativeStream = null
-        controller.nativePlayerHost?.visibility = View.GONE
-        controller.cursorLayout?.visibility = View.VISIBLE
-    }
-
-    LaunchedEffect(controller.cursorLayout) {
+    LaunchedEffect(controller.cursorLayout, tabManager) {
         val cl = controller.cursorLayout ?: return@LaunchedEffect
         val interceptor: (Float, Float) -> Boolean = { x, y ->
             val bounds = floatingPillBounds
-            val stream = controller.lastDetectedStream
             if (bounds != null &&
-                stream != null &&
+                controller.hasDetectedStream &&
                 !controller.isHomeScreen &&
-                !controller.isNativePlayerActive &&
                 !controller.showOverlay &&
                 !controller.hasAnyModalOpen &&
                 x >= bounds.left - 8f &&
@@ -511,8 +285,7 @@ fun BrowserApp(
                 y >= bounds.top - 8f &&
                 y <= bounds.bottom + 8f
             ) {
-                openNativePlayer(stream)
-                true
+                tabManager.openActiveNativePlayer()
             } else {
                 false
             }
@@ -525,8 +298,8 @@ fun BrowserApp(
         }
     }
 
-    LaunchedEffect(controller.isVideoFullscreen, controller.lastDetectedStream, fullscreenPillActivityTick) {
-        if (controller.isVideoFullscreen && controller.lastDetectedStream != null) {
+    LaunchedEffect(controller.isVideoFullscreen, controller.hasDetectedStream, fullscreenPillActivityTick) {
+        if (controller.isVideoFullscreen && controller.hasDetectedStream) {
             fullscreenPillVisible = true
             delay(5000L)
             fullscreenPillVisible = false
@@ -535,24 +308,11 @@ fun BrowserApp(
         }
     }
 
-    fun clearPageMediaState() {
-        pendingAutoOpenJob?.cancel()
-        pendingAutoOpenJob = null
-        cancelServerSwitchTimeout()
-        controller.lastDetectedStream = null
-        controller.detectedSubtitles = emptyList()
-        controller.detectedQualitySources = emptyList()
-        controller.webMediaOptions = WebPageMediaOptions()
-        controller.dismissedStreamKeys.clear()
-    }
-
     fun navigateTo(rawInput: String) {
         val target = UrlUtils.adaptUrlForViewMode(
             UrlUtils.resolveInputToUrl(rawInput, settings.searchEngine),
             settings.viewMode
         )
-        closeNativePlayer(markDismissed = false)
-        clearPageMediaState()
         controller.isHomeScreen = false
         controller.showOverlay = false
         controller.showFavoritesModal = false
@@ -571,16 +331,6 @@ fun BrowserApp(
         controller.cursorLayout?.attachWebView(wv)
     }
 
-    LaunchedEffect(currentUrl) {
-        val baseUrl = currentUrl.substringBefore('#')
-        if (baseUrl != lastBasePageUrl) {
-            lastBasePageUrl = baseUrl
-            if (!controller.isAwaitingServerSwitch) {
-                clearPageMediaState()
-            }
-        }
-    }
-
     LaunchedEffect(pendingExternalUrl) {
         if (!pendingExternalUrl.isNullOrBlank()) {
             controller.pendingNewTab = true
@@ -589,12 +339,10 @@ fun BrowserApp(
         }
     }
 
-    // Keep screen on and hide system bars during fullscreen video playback (WebView or Native ExoPlayer)
-    val isAnyFullscreenVideo = controller.isVideoFullscreen || controller.isNativePlayerActive
-    LaunchedEffect(isAnyFullscreenVideo) {
+    LaunchedEffect(controller.isVideoFullscreen) {
         val window = (context as? Activity)?.window ?: return@LaunchedEffect
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        if (isAnyFullscreenVideo) {
+        if (controller.isVideoFullscreen) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             insetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -608,21 +356,19 @@ fun BrowserApp(
     val allowWebFocus = !controller.isHomeScreen &&
         !controller.showOverlay &&
         !controller.hasAnyModalOpen &&
-        !controller.isVideoFullscreen &&
-        !controller.isNativePlayerActive
+        !controller.isVideoFullscreen
 
     LaunchedEffect(
         allowWebFocus,
         controller.isHomeScreen,
-        controller.isVideoFullscreen,
-        controller.isNativePlayerActive
+        controller.isVideoFullscreen
     ) {
         controller.cursorLayout?.let { cl ->
             cl.setCursorEnabled(allowWebFocus)
             syncCursorLayoutFocus(
                 cl = cl,
                 allowWebFocus = allowWebFocus,
-                hideForNativeOrFullscreen = controller.isNativePlayerActive || controller.isVideoFullscreen
+                hideForFullscreen = controller.isVideoFullscreen
             )
         }
     }
@@ -636,16 +382,22 @@ fun BrowserApp(
     ) {
         val presetsChanged = settings.braveAdblockEnabled != appliedBraveEnabled ||
             settings.ublockAdblockEnabled != appliedUblockEnabled
-        if (presetsChanged) {
+        val globalChanged = settings.adblockEnabled != appliedAdblockEnabled
+        if (presetsChanged || globalChanged) {
+            appliedAdblockEnabled = settings.adblockEnabled
             appliedBraveEnabled = settings.braveAdblockEnabled
             appliedUblockEnabled = settings.ublockAdblockEnabled
-            adblockEngine.reloadFromDiskAsync(
-                braveEnabled = settings.braveAdblockEnabled,
-                ublockEnabled = settings.ublockAdblockEnabled
-            ) {
-                scope.launch(Dispatchers.Main) {
-                    tabManager.applyLiveSettingsToAll()
+            if (presetsChanged) {
+                adblockEngine.reloadFromDiskAsync(
+                    braveEnabled = settings.braveAdblockEnabled,
+                    ublockEnabled = settings.ublockAdblockEnabled
+                ) {
+                    scope.launch(Dispatchers.Main) {
+                        tabManager.applyLiveSettingsToAll()
+                    }
                 }
+            } else {
+                tabManager.applyLiveSettingsToAll()
             }
         } else {
             tabManager.applyLiveSettingsToAll()
@@ -670,7 +422,6 @@ fun BrowserApp(
 
     DisposableEffect(Unit) {
         onDispose {
-            nativePlayerController.release(controller.nativePlayerHost)
             tabManager.closeAllTabs()
         }
     }
@@ -710,28 +461,6 @@ fun BrowserApp(
                     }
                 }
         ) {
-            // Native 4K Hardware Player HUD
-            if (controller.isNativePlayerActive) {
-                NativeVideoPlayerOverlay(
-                    uiState = nativePlayerState,
-                    webOptions = controller.webMediaOptions,
-                    onTogglePlayPause = { nativePlayerController.togglePlayPause() },
-                    onSeekBy = { delta -> nativePlayerController.seekBy(delta) },
-                    onSelectQuality = { id -> nativePlayerController.selectQuality(id) },
-                    onSelectAudio = { id -> nativePlayerController.selectAudio(id) },
-                    onSelectSubtitle = { id -> nativePlayerController.selectSubtitle(id) },
-                    onCycleSubtitleSize = { nativePlayerController.cycleSubtitleSize() },
-                    onSelectWebServer = { srv -> switchWebServer(srv) },
-                    onSelectEpisode = { dir -> switchWebEpisode(dir) },
-                    onCycleSpeed = { nativePlayerController.cycleSpeed() },
-                    onCycleAspectRatio = { nativePlayerController.cycleAspectRatio() },
-                    onToggleMute = { nativePlayerController.toggleMute() },
-                    onRetry = { nativePlayerController.retry() },
-                    onExitToWebPlayer = { closeNativePlayer(markDismissed = true) },
-                    onRegisterKeyHandler = { handler -> controller.nativePlayerKeyHandler = handler }
-                )
-            }
-
             // Thin 2dp top loading progress hairline while browsing
             if (!controller.isHomeScreen &&
                 !controller.isVideoFullscreen &&
@@ -754,25 +483,22 @@ fun BrowserApp(
                 }
             }
 
-            // Floating pill to open Native 4K Hardware Player anytime a stream is detected
-            val detectedForPill = controller.lastDetectedStream
-            val showFloating4kPill = detectedForPill != null &&
+            // Floating AnantPlayer pill whenever a stream has been detected on the current page
+            val showFloatingAnantPill = controller.hasDetectedStream &&
                 !controller.isHomeScreen &&
-                !controller.isNativePlayerActive &&
                 !controller.showOverlay &&
                 !controller.hasAnyModalOpen &&
                 (!controller.isVideoFullscreen || fullscreenPillVisible)
 
-            LaunchedEffect(showFloating4kPill) {
-                if (!showFloating4kPill) {
+            LaunchedEffect(showFloatingAnantPill) {
+                if (!showFloatingAnantPill) {
                     floatingPillBounds = null
                 }
             }
 
-            if (showFloating4kPill) {
-                val streamForPill = detectedForPill ?: return@Box
+            if (showFloatingAnantPill) {
                 Surface(
-                    onClick = { openNativePlayer(streamForPill) },
+                    onClick = { tabManager.openActiveNativePlayer() },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 14.dp, end = 20.dp)
@@ -803,12 +529,12 @@ fun BrowserApp(
                     ) {
                         Icon(
                             imageVector = ObsidianIcons.Play,
-                            contentDescription = "Open Native 4K Player",
+                            contentDescription = "Open AnantPlayer",
                             tint = ObsidianColors.Accent,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "4K Player",
+                            text = "AnantPlayer",
                             color = ObsidianColors.Accent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -863,10 +589,8 @@ fun BrowserApp(
                     viewMode = settings.viewMode,
                     adblockEnabled = effectiveAdblockOn,
                     pageBlockedCount = pageBlockedCount,
-                    hasDetectedStream = controller.lastDetectedStream != null,
-                    onOpenNativePlayer = {
-                        controller.lastDetectedStream?.let { openNativePlayer(it) }
-                    },
+                    hasDetectedStream = controller.hasDetectedStream,
+                    onOpenNativePlayer = { tabManager.openActiveNativePlayer() },
                     onSelectTab = { tabId ->
                         controller.pendingNewTab = false
                         val wv = tabManager.selectTab(tabId)
@@ -960,9 +684,7 @@ fun BrowserApp(
                     onToggleNativePlayer = { settingsRepo.setNativePlayerEnabled(it) },
                     onSelectViewMode = { settingsRepo.setViewMode(it) },
                     onSelectSearchEngine = { settingsRepo.setSearchEngine(it) },
-                    onClearBrowsingData = {
-                        tabManager.clearBrowsingData()
-                    },
+                    onClearBrowsingData = { tabManager.clearBrowsingData() },
                     onToggleAdblock = { settingsRepo.setAdblockEnabled(it) },
                     onToggleBraveAdblock = { settingsRepo.setBraveAdblockEnabled(it) },
                     onToggleUblockAdblock = { settingsRepo.setUblockAdblockEnabled(it) },
@@ -1061,9 +783,9 @@ fun BrowserApp(
 private fun syncCursorLayoutFocus(
     cl: WebViewVirtualCursorLayout,
     allowWebFocus: Boolean,
-    hideForNativeOrFullscreen: Boolean
+    hideForFullscreen: Boolean
 ) {
-    val desiredVisibility = if (hideForNativeOrFullscreen) View.GONE else View.VISIBLE
+    val desiredVisibility = if (hideForFullscreen) View.GONE else View.VISIBLE
     if (cl.visibility != desiredVisibility) {
         cl.visibility = desiredVisibility
     }

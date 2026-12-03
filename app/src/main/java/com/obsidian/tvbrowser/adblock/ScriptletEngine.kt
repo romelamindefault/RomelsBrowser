@@ -55,8 +55,10 @@ object ScriptletEngine {
     ): String {
         val sb = StringBuilder(4096)
         sb.append(WebViewScripts.buildViewModeScript(viewMode))
+        sb.append(WebViewScripts.YOUTUBE_4K_HINT_SCRIPT)
         if (adblockEnabled && scriptletsEnabled) {
             sb.append("(function(){try{")
+            sb.append("if(typeof window.__romelsAdblockEnabled==='undefined'){window.__romelsAdblockEnabled=true;}")
             appendCoreBootScript(sb)
             sb.append(
                 "var h=(window.location&&window.location.hostname)?window.location.hostname.toLowerCase():'';" +
@@ -65,6 +67,8 @@ object ScriptletEngine {
             appendYouTubeAdScriptlet(sb)
             sb.append("}")
             sb.append("}catch(e){}})();")
+        } else {
+            sb.append("window.__romelsAdblockEnabled=false;")
         }
         return sb.toString()
     }
@@ -111,12 +115,15 @@ object ScriptletEngine {
                 "};" +
                 "window.__obsRunPruners=function(data){" +
                 "try{" +
+                "if(window.__romelsAdblockEnabled===false){return data;}" +
                 "if(!data||typeof data!=='object'){return data;}" +
                 "var list=window.__obsJsonPruners;" +
                 "for(var i=0;i<list.length;i++){list[i](data);}" +
                 "}catch(e){}" +
                 "return data;" +
                 "};" +
+                "var __obsHost=(window.location&&window.location.hostname)?window.location.hostname.toLowerCase():'';" +
+                "var __obsIsYt=(__obsHost==='youtube.com'||__obsHost.slice(-12)==='.youtube.com'||__obsHost==='youtu.be'||__obsHost==='youtube-nocookie.com'||__obsHost.slice(-19)==='.youtube-nocookie.com');" +
                 "try{" +
                 "var origParse=JSON.parse;" +
                 "if(typeof origParse==='function'&&!origParse.__obsWrapped){" +
@@ -172,9 +179,10 @@ object ScriptletEngine {
                 "return false;" +
                 "}" +
                 "try{" +
-                "if(typeof window.fetch==='function'&&!window.fetch.__obsWrapped){" +
+                "if(!__obsIsYt&&typeof window.fetch==='function'&&!window.fetch.__obsWrapped){" +
                 "var origFetch=window.fetch;" +
                 "var wrappedFetch=function(input){" +
+                "if(window.__romelsAdblockEnabled===false){return origFetch.apply(window,arguments);}" +
                 "var url='';" +
                 "try{url=(input&&typeof input==='object'&&input.url)?input.url:String(input||'');}catch(e){}" +
                 "if(isAdTagUrl(url)&&typeof Response==='function'){" +
@@ -187,11 +195,11 @@ object ScriptletEngine {
                 "}" +
                 "}catch(e){}" +
                 "try{" +
-                "if(window.XMLHttpRequest&&XMLHttpRequest.prototype&&!XMLHttpRequest.prototype.open.__obsWrapped){" +
+                "if(!__obsIsYt&&window.XMLHttpRequest&&XMLHttpRequest.prototype&&!XMLHttpRequest.prototype.open.__obsWrapped){" +
                 "var origOpen=XMLHttpRequest.prototype.open;" +
                 "var origSend=XMLHttpRequest.prototype.send;" +
                 "var wrappedOpen=function(method,url){" +
-                "this.__obsAdTag=isAdTagUrl(url);" +
+                "this.__obsAdTag=(window.__romelsAdblockEnabled!==false)&&isAdTagUrl(url);" +
                 "return origOpen.apply(this,arguments);" +
                 "};" +
                 "wrappedOpen.__obsWrapped=true;" +
@@ -220,7 +228,7 @@ object ScriptletEngine {
                 "var origWinOpen=window.open;" +
                 "var fakeWin={closed:false,focus:function(){},blur:function(){},close:function(){},document:{write:function(){},close:function(){}}};" +
                 "var wrappedWinOpen=function(url){" +
-                "if(isAdPopupUrl(url)){return fakeWin;}" +
+                "if(window.__romelsAdblockEnabled!==false&&isAdPopupUrl(url)){return fakeWin;}" +
                 "return origWinOpen.apply(window,arguments);" +
                 "};" +
                 "wrappedWinOpen.__obsWrapped=true;" +
@@ -255,26 +263,28 @@ object ScriptletEngine {
                 "try{delete node.adSlots;}catch(e){}" +
                 "try{delete node.adBreakParams;}catch(e){}" +
                 "try{delete node.adBreakHeartbeatParams;}catch(e){}" +
+                "try{delete node.paidContentOverlay;}catch(e){}" +
                 "if(node.playerResponse&&typeof node.playerResponse==='object'){pruneYtNode(node.playerResponse,depth+1);}" +
                 "if(node.response&&typeof node.response==='object'){pruneYtNode(node.response,depth+1);}" +
                 "if(node.playerConfig&&typeof node.playerConfig==='object'){pruneYtNode(node.playerConfig,depth+1);}" +
                 "}" +
                 "window.__obsJsonPruners.push(function(data){" +
-                "if(data&&typeof data==='object'&&('adPlacements' in data||'playerAds' in data||'adSlots' in data||'adBreakParams' in data||'playerResponse' in data||'response' in data)){" +
+                "if(data&&typeof data==='object'&&('adPlacements' in data||'playerAds' in data||'adSlots' in data||'adBreakParams' in data||'paidContentOverlay' in data||'playerResponse' in data||'response' in data)){" +
                 "pruneYtNode(data,0);" +
                 "}" +
                 "});" +
                 "window.__obsPruneYtInitial=function(){" +
+                "if(window.__romelsAdblockEnabled===false){return;}" +
                 "try{if(window.ytInitialPlayerResponse){pruneYtNode(window.ytInitialPlayerResponse,0);}}catch(e){}" +
                 "try{if(window.ytInitialData){pruneYtNode(window.ytInitialData,0);}}catch(e){}" +
                 "};" +
                 "try{" +
                 "var ytRespVal=window.ytInitialPlayerResponse;" +
-                "if(ytRespVal){pruneYtNode(ytRespVal,0);}" +
+                "if(ytRespVal&&window.__romelsAdblockEnabled!==false){pruneYtNode(ytRespVal,0);}" +
                 "Object.defineProperty(window,'ytInitialPlayerResponse',{" +
                 "configurable:true," +
                 "get:function(){return ytRespVal;}," +
-                "set:function(v){ytRespVal=v;try{pruneYtNode(ytRespVal,0);}catch(e){}}" +
+                "set:function(v){ytRespVal=v;try{if(window.__romelsAdblockEnabled!==false){pruneYtNode(ytRespVal,0);}}catch(e){}}" +
                 "});" +
                 "}catch(e){}" +
                 "try{" +
@@ -291,6 +301,9 @@ object ScriptletEngine {
                 "if(!window.__obsYtSkipTimer){" +
                 "window.__obsYtSkipTimer=setInterval(function(){" +
                 "try{" +
+                "if(window.__romelsAdblockEnabled===false){return;}" +
+                "var ytOv=document.querySelectorAll('.ytp-ad-overlay-container,.ytp-ad-message-container,.ytp-ad-action-interstitial,.ytp-ad-player-overlay-instream-info');" +
+                "for(var oi=0;oi<ytOv.length;oi++){ytOv[oi].style.display='none';}" +
                 "var p=document.querySelector('#movie_player,.html5-video-player');" +
                 "if(!p){return;}" +
                 "var v=p.querySelector('video');" +
@@ -303,14 +316,14 @@ object ScriptletEngine {
                 "v.currentTime=v.duration-0.1;" +
                 "}" +
                 "}" +
-                "var btns=document.querySelectorAll('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,button[id^=\"skip-button\"]');" +
+                "var btns=document.querySelectorAll('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-slot button,button[id^=\"skip-button\"],.ytp-ad-overlay-close-button');" +
                 "for(var i=0;i<btns.length;i++){try{btns[i].click();}catch(e){}}" +
                 "}else if(typeof window.__obsYtSavedMute!=='undefined'){" +
                 "if(v){v.muted=!!window.__obsYtSavedMute;}" +
                 "window.__obsYtSavedMute=undefined;" +
                 "}" +
                 "}catch(e){}" +
-                "},400);" +
+                "},350);" +
                 "}" +
                 "}" +
                 "if(window.__obsPruneYtInitial){window.__obsPruneYtInitial();}"

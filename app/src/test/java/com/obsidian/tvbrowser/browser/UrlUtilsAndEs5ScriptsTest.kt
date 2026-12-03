@@ -126,6 +126,10 @@ class UrlUtilsAndEs5ScriptsTest {
 
         assertTrue(docStartScript.contains("Win32"))
         assertTrue(docStartScript.contains("adPlacements"))
+        assertTrue(docStartScript.contains("__romelsAdblockEnabled"))
+        assertTrue(docStartScript.contains("!__obsIsYt"))
+        assertTrue(WebViewScripts.AD_SKIP_HELPER_SCRIPT.contains("ad-showing"))
+        assertTrue(WebViewScripts.AD_SKIP_HELPER_SCRIPT.contains("currentTime=mv.duration-0.1"))
         assertTrue(imaSurrogate.contains("ALL_ADS_COMPLETED"))
         assertEquals(
             SurrogateType.IMA3_SURROGATE,

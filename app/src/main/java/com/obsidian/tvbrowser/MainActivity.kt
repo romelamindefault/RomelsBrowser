@@ -12,6 +12,8 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,6 +24,7 @@ import com.obsidian.tvbrowser.adblock.AdblockRepository
 import com.obsidian.tvbrowser.browser.WebViewVirtualCursorLayout
 import com.obsidian.tvbrowser.data.FavoritesRepository
 import com.obsidian.tvbrowser.data.SettingsRepository
+import com.obsidian.tvbrowser.player.AnantPlayerActivity
 import com.obsidian.tvbrowser.ui.BrowserApp
 import com.obsidian.tvbrowser.ui.BrowserController
 
@@ -34,6 +37,8 @@ class MainActivity : ComponentActivity() {
 
     private val controller = BrowserController()
     private var pendingExternalUrl by mutableStateOf<String?>(null)
+
+    private lateinit var anantPlayerLauncher: ActivityResultLauncher<Intent>
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var backLongPressTriggered = false
@@ -53,6 +58,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
 
+        anantPlayerLauncher = registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            val refused = result.data?.getBooleanExtra(AnantPlayerActivity.EXTRA_REFUSED, false) == true
+            controller.tabManager?.handleAnantPlayerReturned(
+                resultCode = result.resultCode,
+                refused = refused,
+                lastStreamUrl = controller.lastLaunchedStreamUrl
+            )
+        }
+
         settingsRepo = SettingsRepository(applicationContext)
         favoritesRepo = FavoritesRepository(applicationContext)
         adblockRepo = AdblockRepository(applicationContext)
@@ -70,10 +86,6 @@ class MainActivity : ComponentActivity() {
 
         val cursorLayout = WebViewVirtualCursorLayout(this)
         val fullscreenVideoContainer = FrameLayout(this).apply {
-            visibility = View.GONE
-            setBackgroundColor(Color.BLACK)
-        }
-        val nativePlayerHost = FrameLayout(this).apply {
             visibility = View.GONE
             setBackgroundColor(Color.BLACK)
         }
@@ -98,13 +110,6 @@ class MainActivity : ComponentActivity() {
                 )
             )
             addView(
-                nativePlayerHost,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-            )
-            addView(
                 composeView,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -115,7 +120,6 @@ class MainActivity : ComponentActivity() {
 
         controller.cursorLayout = cursorLayout
         controller.fullscreenVideoContainer = fullscreenVideoContainer
-        controller.nativePlayerHost = nativePlayerHost
         setContentView(rootContainer)
 
         composeView.setContent {
@@ -126,7 +130,11 @@ class MainActivity : ComponentActivity() {
                 adblockRepo = adblockRepo,
                 adblockEngine = adblockEngine,
                 pendingExternalUrl = pendingExternalUrl,
-                onExternalUrlConsumed = { pendingExternalUrl = null }
+                onExternalUrlConsumed = { pendingExternalUrl = null },
+                onLaunchAnantPlayer = { playerIntent, streamUrl ->
+                    controller.lastLaunchedStreamUrl = streamUrl
+                    anantPlayerLauncher.launch(playerIntent)
+                }
             )
         }
     }
@@ -146,14 +154,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // -1. Native Media3 Hardware 4K Player handles TV remote keys directly
-        if (controller.isNativePlayerActive) {
-            if (controller.nativePlayerKeyHandler?.invoke(event) == true) {
-                return true
-            }
-            return super.dispatchKeyEvent(event)
-        }
-
         // 0. WebView Fullscreen Video: Back exits fullscreen; D-pad & OK drive FullscreenVideoHost cursor
         if (controller.isVideoFullscreen) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
@@ -266,23 +266,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (!controller.isNativePlayerActive && !controller.isHomeScreen) {
+        if (!controller.isHomeScreen) {
             controller.tabManager?.setActiveTabPaused(false)
         }
     }
 
     override fun onStop() {
         super.onStop()
-        if (controller.isNativePlayerActive) {
-            controller.nativePlayerController?.pause()
-        } else {
-            controller.tabManager?.setActiveTabPaused(true)
-        }
+        controller.tabManager?.setActiveTabPaused(true)
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(backLongPressRunnable)
-        controller.nativePlayerController?.release(controller.nativePlayerHost)
         controller.tabManager?.closeAllTabs()
         adblockEngine.shutdown()
         super.onDestroy()

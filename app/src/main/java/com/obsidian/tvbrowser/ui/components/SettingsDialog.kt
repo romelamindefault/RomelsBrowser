@@ -352,8 +352,8 @@ private fun GeneralAndSpeedTab(
         )
 
         ToggleRow(
-            title = "AnantPlay Auto-Open 4K Player",
-            subtitle = "ON (default): opens streaming videos in the 4K hardware ExoPlayer automatically. OFF: use floating 4K Player pill.",
+            title = "Auto-Open AnantPlayer",
+            subtitle = "ON (default): opens streaming videos in the native AnantPlay hardware player automatically. OFF: use the floating AnantPlayer pill.",
             checked = settings.nativePlayerEnabled,
             focusScale = focusScale,
             onClick = { onToggleNativePlayer(!settings.nativePlayerEnabled) }
@@ -776,7 +776,7 @@ private fun RemoteControlsTab() {
         ControlHintRow("D-Pad Arrows", "Move virtual mouse cursor; auto-scrolls at screen edges")
         ControlHintRow("OK / Center", "Click at cursor (opens keyboard in text fields)")
         ControlHintRow("Fullscreen Video", "Hardware WebView / Media3 4K player; cursor auto-hides after 2.5s (move D-pad to reveal controls)")
-        ControlHintRow("Native 4K Player", "Click floating '4K Player' pill (or in Menu bar); Left/Right skips 10s, Up/Down opens HUD, Back exits")
+        ControlHintRow("AnantPlayer Remote", "OK pauses/plays, Left/Right skips, Up shows controls, Down opens player buttons, Back exits to webpage")
         ControlHintRow("Menu or Long-Press Back", "Toggle Brave Multi-Tab Bar & Shields overlay while browsing")
         ControlHintRow("Push Cursor to Top Edge", "Summon Multi-Tab & Shields Bar when scrolled to top")
         ControlHintRow("Back", "Exit fullscreen video -> Close modal/overlay -> Tab Back -> Home -> Exit")
