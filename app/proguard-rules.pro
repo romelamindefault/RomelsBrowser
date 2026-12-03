@@ -10,6 +10,7 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keep class me.champdev.weblock.WebActivity$Bridge { *; }
 
 # Keep AndroidX WebKit classes
 -keep class androidx.webkit.** { *; }

@@ -1,18 +1,17 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.compose)
 }
 
 android {
-    namespace = "com.obsidian.tvbrowser"
+    namespace = "me.champdev.weblock"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "com.romelsbrowser.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 1000700
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.7"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 4000000
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "4.0.0"
     }
 
     val ksPath = System.getenv("KEYSTORE_FILE")
@@ -74,8 +73,11 @@ android {
     }
 
     buildFeatures {
-        compose = true
         buildConfig = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -90,21 +92,12 @@ android {
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.exoplayer.dash)
     implementation(libs.androidx.media3.datasource)
     implementation(libs.androidx.media3.common)
-    implementation(libs.androidx.media3.ui)
-    implementation(libs.androidx.activity.compose)
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.foundation)
-    implementation(libs.androidx.tv.material)
-    implementation(libs.androidx.tv.foundation)
-    implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
 }

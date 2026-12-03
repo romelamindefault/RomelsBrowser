@@ -1,64 +1,13 @@
-<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-
-    <!-- Silky open orbital arc (centered strictly within safe zone 28..80) -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M74.4,45.76 A22,22 0 1,1 62.24,33.6"
-        android:strokeLineCap="round"
-        android:strokeWidth="3.2">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:endX="76"
-                android:endY="76"
-                android:startX="32"
-                android:startY="34"
-                android:type="linear">
-                <item android:color="#F8FAFC" android:offset="0.0" />
-                <item android:color="#7DD3FC" android:offset="0.52" />
-                <item android:color="#818CF8" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Translucent indigo silk under-ribbon for soft glass depth -->
-    <path android:pathData="M42,60 C51,61 60,57 67,48 C64,60 55,68 44,65 C42.5,64 41.5,62 42,60 Z">
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- a soft ring, and a rounded play triangle in the accent colour -->
+    <path android:pathData="M54,24a30,30 0 1,1 0,60a30,30 0 1,1 0,-60z" android:strokeColor="#66FF3B5C" android:strokeWidth="2.5" android:fillColor="#00000000"/>
+    <path android:pathData="M46,38L46,70L72,54Z" android:strokeLineJoin="round" android:strokeWidth="6" android:strokeColor="#FFFF3B5C">
         <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="67"
-                android:endY="48"
-                android:startX="42"
-                android:startY="66"
-                android:type="linear">
-                <item android:color="#52818CF8" android:offset="0.0" />
-                <item android:color="#2E38BDF8" android:offset="1.0" />
+            <gradient android:type="linear" android:startX="46" android:startY="38" android:endX="72" android:endY="70">
+                <item android:offset="0" android:color="#FFFF6A85"/>
+                <item android:offset="1" android:color="#FFFF2E58"/>
             </gradient>
         </aapt:attr>
     </path>
-
-    <!-- Luminous curved crescent wing -->
-    <path android:pathData="M39,57 C44,44 57,41 68,46 C61,55 50,59 39,57 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="68"
-                android:endY="46"
-                android:startX="39"
-                android:startY="57"
-                android:type="linear">
-                <item android:color="#FFFFFF" android:offset="0.0" />
-                <item android:color="#BAE6FD" android:offset="0.48" />
-                <item android:color="#38BDF8" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Crisp 4-point starlight spark nestled in the open orbital gap -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M68.5,34.8 Q68.8,39.2 73.2,39.5 Q68.8,39.8 68.5,44.2 Q68.2,39.8 63.8,39.5 Q68.2,39.2 68.5,34.8 Z" />
 </vector>
