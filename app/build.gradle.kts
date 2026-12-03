@@ -107,4 +107,5 @@ dependencies {
     implementation(libs.zxing.core)
 
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
 }

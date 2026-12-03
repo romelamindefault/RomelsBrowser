@@ -68,6 +68,7 @@ import com.obsidian.tvbrowser.player.NativeVideoPlayerController
 import com.obsidian.tvbrowser.player.StreamUrlClassifier
 import com.obsidian.tvbrowser.player.WebPageMediaOptions
 import com.obsidian.tvbrowser.player.WebServerOption
+import com.obsidian.tvbrowser.player.YouTubeStreamExtractor
 import com.obsidian.tvbrowser.ui.components.AddEditFavoriteDialog
 import com.obsidian.tvbrowser.ui.components.FavoritesPickerDialog
 import com.obsidian.tvbrowser.ui.components.FloatingOverlayBar
@@ -205,6 +206,9 @@ fun BrowserApp(
     var fullscreenClickInterceptor by remember { mutableStateOf<((Float, Float) -> Boolean)?>(null) }
     var fullscreenActivityNotifier by remember { mutableStateOf<(() -> Unit)?>(null) }
 
+    fun streamDismissKey(stream: DetectedStream): String =
+        stream.streamKey ?: StreamUrlClassifier.deduplicationKey(stream.url)
+
     fun cancelServerSwitchTimeout() {
         serverSwitchTimeoutJob?.cancel()
         serverSwitchTimeoutJob = null
@@ -267,7 +271,7 @@ fun BrowserApp(
             it.isNotBlank() && it != "New Tab"
         }.orEmpty()
         val enriched = if (stream.title.isBlank()) stream.copy(title = tabTitle) else stream
-        val key = StreamUrlClassifier.deduplicationKey(enriched.url)
+        val key = streamDismissKey(enriched)
 
         val mimeLower = enriched.mimeType.orEmpty().lowercase()
         if (!mimeLower.contains("mpegurl") && !mimeLower.contains("dash")) {
@@ -294,9 +298,7 @@ fun BrowserApp(
             controller.lastDetectedStream = enriched
         }
 
-        val currentActiveKey = controller.activeNativeStream?.let {
-            StreamUrlClassifier.deduplicationKey(it.url)
-        }
+        val currentActiveKey = controller.activeNativeStream?.let { streamDismissKey(it) }
         if (controller.isAwaitingServerSwitch && key != currentActiveKey) {
             val resumeMs = pendingSwitchStartPosMs
             openNativePlayer(enriched, startPositionMs = resumeMs)
@@ -477,7 +479,7 @@ fun BrowserApp(
             return
         }
         if (markDismissed && current != null) {
-            controller.dismissedStreamKeys += StreamUrlClassifier.deduplicationKey(current.url)
+            controller.dismissedStreamKeys += streamDismissKey(current)
         }
         nativePlayerController.release(controller.nativePlayerHost)
         controller.activeNativeStream = null
@@ -560,12 +562,34 @@ fun BrowserApp(
         controller.cursorLayout?.attachWebView(wv)
     }
 
-    LaunchedEffect(currentUrl) {
+    LaunchedEffect(currentUrl, controller.isHomeScreen) {
         val baseUrl = currentUrl.substringBefore('#')
         if (baseUrl != lastBasePageUrl) {
             lastBasePageUrl = baseUrl
             if (!controller.isAwaitingServerSwitch) {
                 clearPageMediaState()
+            }
+        }
+        val ytId = YouTubeStreamExtractor.extractVideoId(currentUrl)
+        if (ytId != null && !controller.isHomeScreen) {
+            val result = withContext(Dispatchers.IO) {
+                YouTubeStreamExtractor.extract(ytId, currentUrl)
+            }
+            if (result != null &&
+                !controller.isHomeScreen &&
+                YouTubeStreamExtractor.extractVideoId(currentUrl) == ytId
+            ) {
+                controller.detectedSubtitles = result.subtitles
+                controller.detectedQualitySources = result.qualitySources
+                controller.lastDetectedStream = result.primaryStream
+                val dismissKey = streamDismissKey(result.primaryStream)
+                if (latestNativePlayerEnabled &&
+                    !controller.isNativePlayerActive &&
+                    !controller.hasAnyModalOpen &&
+                    dismissKey !in controller.dismissedStreamKeys
+                ) {
+                    openNativePlayer(result.primaryStream)
+                }
             }
         }
     }

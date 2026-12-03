@@ -353,6 +353,23 @@ object StreamUrlClassifier {
             val host = parsed.host.lowercase(Locale.US)
             val port = if (parsed.port > 0) ":${parsed.port}" else ""
             val path = parsed.path ?: ""
+            if (path.endsWith("/videoplayback", ignoreCase = true)) {
+                val queryPairs = (parsed.rawQuery ?: "").split('&')
+                var idParam = ""
+                var itagParam = ""
+                for (pair in queryPairs) {
+                    val eqIdx = pair.indexOf('=')
+                    if (eqIdx > 0) {
+                        val k = pair.substring(0, eqIdx)
+                        val v = pair.substring(eqIdx + 1)
+                        if (k == "id") idParam = v
+                        else if (k == "itag") itagParam = v
+                    }
+                }
+                if (idParam.isNotBlank() || itagParam.isNotBlank()) {
+                    return "$scheme://$host$port$path?id=$idParam&itag=$itagParam"
+                }
+            }
             return "$scheme://$host$port$path"
         }
         return url.substringBefore('?').substringBefore('#').lowercase(Locale.US)

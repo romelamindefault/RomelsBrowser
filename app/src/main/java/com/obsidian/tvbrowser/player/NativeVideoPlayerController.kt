@@ -22,6 +22,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -106,6 +108,7 @@ class NativeVideoPlayerController(private val context: Context) {
 
     private var player: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
+    private var mediaSourceFactory: DefaultMediaSourceFactory? = null
     private var playerView: PlayerView? = null
     private var hostRef: WeakReference<FrameLayout>? = null
     private var currentStream: DetectedStream? = null
@@ -188,8 +191,11 @@ class NativeVideoPlayerController(private val context: Context) {
         val renderersFactory = DefaultRenderersFactory(appContext)
             .setEnableDecoderFallback(true)
 
+        val factory = DefaultMediaSourceFactory(httpFactory)
+        mediaSourceFactory = factory
+
         val exoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+            .setMediaSourceFactory(factory)
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .build()
@@ -278,10 +284,11 @@ class NativeVideoPlayerController(private val context: Context) {
             }
         })
 
-        val mediaItem = buildMediaItem(stream, externalSubtitles)
-        exoPlayer.setMediaItem(mediaItem)
+        val mediaSource = buildMediaSource(factory, stream, externalSubtitles)
         if (startPositionMs > 0L) {
-            exoPlayer.seekTo(startPositionMs)
+            exoPlayer.setMediaSource(mediaSource, startPositionMs)
+        } else {
+            exoPlayer.setMediaSource(mediaSource)
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -363,6 +370,7 @@ class NativeVideoPlayerController(private val context: Context) {
         val extUrl = choice?.externalQualityUrl
         if (extUrl != null) {
             val p = player ?: return
+            val factory = mediaSourceFactory ?: return
             val prev = currentStream ?: return
             val matchedSource = externalQualitySourcesList.firstOrNull {
                 StreamUrlClassifier.deduplicationKey(it.url) == StreamUrlClassifier.deduplicationKey(extUrl)
@@ -370,12 +378,14 @@ class NativeVideoPlayerController(private val context: Context) {
             val switched = prev.copy(
                 url = extUrl,
                 mimeType = matchedSource?.mimeType ?: StreamUrlClassifier.classify(extUrl)?.mimeType ?: prev.mimeType,
-                headers = matchedSource?.headers?.ifEmpty { prev.headers } ?: prev.headers
+                headers = matchedSource?.headers?.ifEmpty { prev.headers } ?: prev.headers,
+                audioUrl = prev.audioUrl,
+                audioMimeType = prev.audioMimeType
             )
             val resumePos = p.currentPosition.coerceAtLeast(0L)
             val wasPlaying = p.playWhenReady
             currentStream = switched
-            p.setMediaItem(buildMediaItem(switched, externalSubtitlesList), resumePos)
+            p.setMediaSource(buildMediaSource(factory, switched, externalSubtitlesList), resumePos)
             p.prepare()
             p.playWhenReady = wasPlaying
             _uiState.value = _uiState.value.copy(
@@ -426,6 +436,7 @@ class NativeVideoPlayerController(private val context: Context) {
         val choice = _uiState.value.subtitleChoices.firstOrNull { it.id == choiceId } ?: return
         if (choice.externalUrl != null && choice.groupIndex < 0) {
             val p = player ?: return
+            val factory = mediaSourceFactory ?: return
             val stream = currentStream ?: return
             val resumePos = p.currentPosition.coerceAtLeast(0L)
             val wasPlaying = p.playWhenReady
@@ -436,7 +447,7 @@ class NativeVideoPlayerController(private val context: Context) {
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                     .build()
             )
-            p.setMediaItem(buildMediaItem(stream, externalSubtitlesList), resumePos)
+            p.setMediaSource(buildMediaSource(factory, stream, externalSubtitlesList), resumePos)
             p.prepare()
             p.playWhenReady = wasPlaying
             return
@@ -495,10 +506,30 @@ class NativeVideoPlayerController(private val context: Context) {
         player?.release()
         player = null
         trackSelector = null
+        mediaSourceFactory = null
         lastTracks = Tracks.EMPTY
         preparedSubtitleKeys = emptySet()
         pendingSelectSubtitleLabel = null
         host?.removeAllViews()
+    }
+
+    private fun buildMediaSource(
+        factory: DefaultMediaSourceFactory,
+        stream: DetectedStream,
+        externalSubtitles: List<ExternalSubtitleTrack>
+    ): MediaSource {
+        val videoSource = factory.createMediaSource(buildMediaItem(stream, externalSubtitles))
+        val audioUrl = stream.audioUrl?.takeIf { it.isNotBlank() } ?: return videoSource
+        val audioItem = MediaItem.Builder()
+            .setUri(Uri.parse(audioUrl))
+            .apply {
+                if (!stream.audioMimeType.isNullOrBlank()) {
+                    setMimeType(stream.audioMimeType)
+                }
+            }
+            .build()
+        val audioSource = factory.createMediaSource(audioItem)
+        return MergingMediaSource(true, true, videoSource, audioSource)
     }
 
     private fun buildMediaItem(
@@ -691,6 +722,9 @@ class NativeVideoPlayerController(private val context: Context) {
     }
 
     private fun deriveKindLabel(stream: DetectedStream): String {
+        if (stream.streamKey?.startsWith("youtube:") == true) {
+            return "YT 4K"
+        }
         val m = stream.mimeType.orEmpty().lowercase(Locale.US)
         return when {
             m.contains("mpegurl") -> "HLS"

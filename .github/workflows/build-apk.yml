@@ -70,6 +70,7 @@ jobs:
 
       - name: Run unit tests & build release APK
         env:
+          GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true"
           APP_VERSION_CODE: ${{ steps.version.outputs.code }}
           APP_VERSION_NAME: ${{ steps.version.outputs.name }}
           KEYSTORE_FILE: ${{ steps.keystore.outputs.file }}
@@ -77,7 +78,16 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew test assembleRelease --no-daemon || (echo "Retrying Gradle build with --refresh-dependencies..." && ./gradlew test assembleRelease --refresh-dependencies --no-daemon)
+          for attempt in 1 2 3; do
+            if [ "$attempt" -eq 1 ]; then
+              ./gradlew test assembleRelease --no-daemon && exit 0
+            else
+              echo "Retrying Gradle build (attempt $attempt/3) with --refresh-dependencies..."
+              sleep 5
+              ./gradlew test assembleRelease --refresh-dependencies --no-daemon && exit 0
+            fi
+          done
+          exit 1
 
       - name: Rename release APK
         id: apk

@@ -5,7 +5,10 @@ data class DetectedStream(
     val mimeType: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val pageUrl: String = "",
-    val title: String = ""
+    val title: String = "",
+    val audioUrl: String? = null,
+    val audioMimeType: String? = null,
+    val streamKey: String? = null
 )
 
 data class ExternalSubtitleTrack(
